@@ -1,10 +1,11 @@
 import { lazy, Suspense } from "react"
-import { BrowserRouter, Routes, Route, useLocation } from "react-router-dom"
+import { BrowserRouter, Navigate, Routes, Route, useLocation } from "react-router-dom"
 import Navbar from "./components/Navbar"
 import BottomNav from "./components/BottomNav"
 import ProtectedRoute from "./components/ProtectedRoute"
 import Footer from "./components/Footer"
 import StartupLoader from "./components/StartupLoader"
+import OfflineScreen from "./components/OfflineScreen"
 import { routeLoaders } from "./utils/routePrefetch"
 
 const Home = lazy(routeLoaders["/"])
@@ -16,11 +17,15 @@ const Upload = lazy(routeLoaders["/upload"])
 const Cart = lazy(routeLoaders["/cart"])
 const Checkout = lazy(routeLoaders["/checkout"])
 const Login = lazy(routeLoaders["/login"])
-const Delivery = lazy(routeLoaders["/delivery"])
+const OperationsWorkspace = lazy(() => import("./pages/Accountant"))
 const PrivacyPolicy = lazy(routeLoaders["/privacy-policy"])
 const Terms = lazy(routeLoaders["/terms"])
 const RefundPolicy = lazy(routeLoaders["/refund-policy"])
 const Contact = lazy(routeLoaders["/contact"])
+const ReferralLanding = lazy(routeLoaders["/refer"])
+const ReferAndEarn = lazy(routeLoaders["/refer-and-earn"])
+const MyReferrals = lazy(routeLoaders["/profile/referrals"])
+const NotFound = lazy(() => import("./pages/NotFound"))
 
 function RouteSkeleton() {
   return (
@@ -39,7 +44,7 @@ function RouteSkeleton() {
 
 function AppRoutes() {
   const location = useLocation()
-  const showBottomNav = !location.pathname.startsWith("/admin") && !location.pathname.startsWith("/delivery")
+  const showBottomNav = !location.pathname.startsWith("/admin") && !location.pathname.startsWith("/manager") && !location.pathname.startsWith("/accountant")
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -83,6 +88,23 @@ function AppRoutes() {
                 />
 
                 <Route path="/login" element={<Login />} />
+                <Route path="/refer/:code" element={<ReferralLanding />} />
+                <Route
+                  path="/refer-and-earn"
+                  element={
+                    <ProtectedRoute>
+                      <ReferAndEarn />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/profile/referrals"
+                  element={
+                    <ProtectedRoute>
+                      <MyReferrals />
+                    </ProtectedRoute>
+                  }
+                />
 
                 <Route
                   path="/admin/*"
@@ -102,13 +124,15 @@ function AppRoutes() {
                   }
                 />
                 <Route
-                  path="/delivery"
+                  path="/manager"
                   element={
-                    <ProtectedRoute role={["admin", "delivery"]}>
-                      <Delivery />
+                    <ProtectedRoute role={["admin", "manager"]}>
+                      <OperationsWorkspace />
                     </ProtectedRoute>
                   }
                 />
+                <Route path="/accountant" element={<Navigate to="/manager" replace />} />
+                <Route path="*" element={<NotFound />} />
             </Routes>
           </Suspense>
         </div>
@@ -126,6 +150,7 @@ function App() {
 
     <BrowserRouter>
       <StartupLoader />
+      <OfflineScreen />
       <AppRoutes />
     </BrowserRouter>
 

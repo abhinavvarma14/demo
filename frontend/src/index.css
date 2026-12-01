@@ -86,6 +86,26 @@ button:disabled {
 .stagger-list > *:nth-child(5) { animation-delay: 180ms; }
 .stagger-list > *:nth-child(n + 6) { animation-delay: 220ms; }
 
+/* Illustrated states should feel responsive without delaying the primary action. */
+.empty-state-enter {
+  animation: empty-state-enter 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.empty-state-enter img {
+  animation: empty-state-float 5.5s ease-in-out 500ms infinite;
+  transform-origin: center bottom;
+}
+
+@keyframes empty-state-enter {
+  from { opacity: 0; transform: translateY(12px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes empty-state-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-5px); }
+}
+
 .admin-search {
   transition:
     transform 200ms ease,
@@ -1354,6 +1374,8 @@ button:disabled {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .empty-state-enter,
+  .empty-state-enter img,
   .batprint-intro-shell .bat-logo,
   .batprint-intro-shell .brandTitle,
   .batprint-intro-shell .taglineLine {

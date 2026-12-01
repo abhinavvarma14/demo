@@ -4,10 +4,12 @@ import { useNavigate } from "react-router-dom"
 import { postWithFallback } from "../api/api"
 import toast from "react-hot-toast"
 import { getApiErrorMessage } from "../utils/apiError"
+import { clearStoredReferralCode, getStoredReferralCode } from "../utils/referral"
 
 function Signup() {
 
 const navigate = useNavigate()
+const referralCode = getStoredReferralCode()
 
 const [username, setUsername] = useState("")
 const [password, setPassword] = useState("")
@@ -47,8 +49,10 @@ try {
 
   await postWithFallback(["/signup", "/auth/signup"], {
     username: normalizedUsername,
-    password
+    password,
+    ...(referralCode ? { referral_code: referralCode } : {})
   })
+  clearStoredReferralCode()
 
   toast.success("Account created")
 
@@ -90,6 +94,12 @@ return (
     <h1 className="text-2xl text-yellow-400 font-bold mb-6 text-center">
       BatPrint Signup
     </h1>
+
+    {referralCode && (
+      <p className="-mt-3 mb-5 text-center text-xs text-emerald-300">
+        Invitation applied: <span className="font-mono">{referralCode}</span>
+      </p>
+    )}
 
     <input
       placeholder="Username"

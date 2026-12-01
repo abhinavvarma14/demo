@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { AnimatePresence, motion } from "framer-motion"
+import { Link } from "react-router-dom"
 import API, { API_BASE_URL } from "../api/api"
 
 const AUTO_SLIDE_DELAY = 6500
@@ -207,15 +208,22 @@ function TopBannerCarousel() {
         style={{ touchAction: "pan-y" }}
       >
         {clickable ? (
-          <a
-            href={bannerLink}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="block"
-            onClick={handleClick}
-          >
-            {slide}
-          </a>
+          /^\/(?!\/)/.test(String(banner.link)) ? (
+            // A path inside the app (for example /refer-and-earn) navigates in place instead of opening a new tab.
+            <Link to={banner.link} className="block" onClick={handleClick}>
+              {slide}
+            </Link>
+          ) : (
+            <a
+              href={bannerLink}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="block"
+              onClick={handleClick}
+            >
+              {slide}
+            </a>
+          )
         ) : (
           slide
         )}

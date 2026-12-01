@@ -1,4 +1,13 @@
 User-agent: *
 Allow: /
 
+Disallow: /admin/
+Disallow: /cart
+Disallow: /checkout
+Disallow: /login
+Disallow: /signup
+Disallow: /orders
+Disallow: /profile/
+Disallow: /delivery
+
 Sitemap: https://batprint.vercel.app/sitemap.xml

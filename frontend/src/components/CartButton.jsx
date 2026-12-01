@@ -12,7 +12,7 @@ function CartButton({ hasAdded, quantity, loading, onClick, pulseKey }) {
           animate={loading ? { scale: [1, 1.02, 1] } : { scale: 1 }}
           transition={{ type: "spring", stiffness: 320, damping: 22 }}
           type="button"
-          onClick={onClick}
+          onClick={(event) => onClick(event)}
           disabled={loading}
           className="relative flex w-full items-center justify-center overflow-hidden rounded-2xl bg-black px-3 py-2 text-xs font-semibold text-yellow-400 transition disabled:cursor-not-allowed disabled:opacity-70"
         >
@@ -52,7 +52,7 @@ function CartButton({ hasAdded, quantity, loading, onClick, pulseKey }) {
             whileTap={{ scale: 0.97 }}
             transition={{ type: "spring", stiffness: 320, damping: 22 }}
             type="button"
-            onClick={onClick}
+            onClick={(event) => onClick(event)}
             disabled={loading}
           className="flex min-w-0 items-center justify-center rounded-2xl bg-yellow-400 px-2 py-2 text-[11px] font-semibold text-black shadow-[0_6px_12px_rgba(250,204,21,0.1)] disabled:cursor-not-allowed disabled:opacity-70"
           >

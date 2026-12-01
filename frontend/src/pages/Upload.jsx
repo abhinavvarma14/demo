@@ -13,15 +13,6 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
   import.meta.url
 ).toString()
 
-const calculatePdfPrice = (totalPages, selectedPrintType) => {
-  const pageCount = Number(totalPages || 0)
-  if (pageCount <= 0) return 0
-
-  return selectedPrintType === "double"
-    ? pageCount / 2 + 60
-    : pageCount * 1 + 60
-}
-
 function Upload() {
   const navigate = useNavigate()
   const [file, setFile] = useState(null)
@@ -31,14 +22,40 @@ function Upload() {
   const [printType, setPrintType] = useState("single")
   const [uploadedState, setUploadedState] = useState(false)
   const [price, setPrice] = useState(0)
+  const [pricingLoading, setPricingLoading] = useState(false)
 
   useEffect(() => {
     if (!file || pages <= 0) {
       setPrice(0)
+      setPricingLoading(false)
       return
     }
 
-    setPrice(calculatePdfPrice(pages, printType))
+    const controller = new AbortController()
+    setPricingLoading(true)
+
+    API.get("/pricing/pdf", {
+      params: { total_pages: pages, print_type: printType },
+      signal: controller.signal,
+    })
+      .then((response) => {
+        if (!controller.signal.aborted) {
+          setPrice(Number(response.data?.total_price || 0))
+        }
+      })
+      .catch((error) => {
+        if (controller.signal.aborted || error?.code === "ERR_CANCELED") return
+        console.error("Custom PDF price quote failed", error)
+        setPrice(0)
+        toast.error(getApiErrorMessage(error, "Unable to calculate the current price"))
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setPricingLoading(false)
+        }
+      })
+
+    return () => controller.abort()
   }, [file, pages, printType])
 
   const onDrop = async (acceptedFiles) => {
@@ -240,12 +257,12 @@ function Upload() {
         </p>
 
         <p className="text-2xl font-bold text-yellow-400">
-        {price.toFixed(2)}
+          {pricingLoading ? "Calculating..." : price.toFixed(2)}
         </p>
       </div>
       <button
         onClick={addToCart}
-        disabled={submitting}
+        disabled={submitting || pricingLoading}
         className="mt-6 w-full py-3 rounded-xl font-semibold transition bg-yellow-400 text-black hover:bg-yellow-300 disabled:opacity-60"
       >
         {submitting ? "Adding..." : "Add To Cart"}

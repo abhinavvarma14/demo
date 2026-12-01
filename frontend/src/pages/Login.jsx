@@ -56,8 +56,8 @@ try {
 
   if (getUserRole() === "admin") {
     navigate("/admin")
-  } else if (getUserRole() === "delivery") {
-    navigate("/delivery")
+  } else if (getUserRole() === "manager") {
+    navigate("/manager")
   } else {
     navigate("/")
   }

@@ -5,25 +5,42 @@ import toast from "react-hot-toast"
 import { useNavigate } from "react-router-dom"
 import { isLoggedIn } from "../utils/auth"
 import { getApiErrorMessage } from "../utils/apiError"
+import noOrdersImage from "../assets/empty-states/no-orders.png"
+import OrderFeedback from "../components/OrderFeedback"
 
 const STATUS_STEPS = [
   { key: "pending_verification", label: "Submitted" },
-  { key: "approved", label: "Approved" },
+  { key: "approved", label: "Confirmed" },
   { key: "printing", label: "Printing" },
+  { key: "printing_completed", label: "Printed" },
+  { key: "binding_packaging", label: "Packing" },
   { key: "ready_for_delivery", label: "Ready" },
+  { key: "out_for_delivery", label: "On the way" },
   { key: "delivered", label: "Delivered" },
 ]
 
-function StatusStepper({ status }) {
-  const statusIndex = STATUS_STEPS.findIndex((s) => s.key === status)
+function StatusStepper({ status, message }) {
+  const normalizedStatus = status === "batched" ? "printing" : status
+  const statusIndex = STATUS_STEPS.findIndex((s) => s.key === normalizedStatus)
   const reachedIndex = statusIndex >= 0 ? statusIndex : 0
   const isDelivered = status === "delivered"
   const isRejected = status === "rejected"
+  const awaitingAdminReview = status === "pending_admin_review"
+
+  if (awaitingAdminReview) {
+    return (
+      <div className="mt-3 rounded-lg border border-yellow-400/20 bg-yellow-400/10 px-4 py-3 text-center">
+        <span className="text-sm font-semibold text-yellow-300">Payment review in progress</span>
+        <p className="mt-1 text-xs leading-relaxed text-white/60">Your payment is being reviewed. We&apos;ll update your order shortly.</p>
+      </div>
+    )
+  }
 
   if (isRejected) {
     return (
-      <div className="mt-3 rounded-lg border border-red-400/20 bg-red-400/10 px-4 py-2 text-center">
-        <span className="text-sm font-semibold text-red-400">Order Rejected</span>
+      <div className="mt-3 rounded-lg border border-red-400/20 bg-red-400/10 px-4 py-3 text-center">
+        <span className="text-sm font-semibold text-red-400">Payment Rejected</span>
+        {message && <p className="mt-1 text-xs leading-relaxed text-white/60">{message}</p>}
       </div>
     )
   }
@@ -117,7 +134,7 @@ function Orders() {
     }
 
     try {
-      const res = await API.get("/my-orders")
+      const res = await API.get("/my-orders", { cache: false })
       setOrders(res.data)
     } catch (error) {
       console.log(error)
@@ -129,6 +146,13 @@ function Orders() {
 
   useEffect(() => {
     fetchOrders()
+    const refreshOrders = () => fetchOrders()
+    const intervalId = window.setInterval(refreshOrders, 15000)
+    window.addEventListener("focus", refreshOrders)
+    return () => {
+      window.clearInterval(intervalId)
+      window.removeEventListener("focus", refreshOrders)
+    }
   }, [fetchOrders])
 
   return (
@@ -145,8 +169,17 @@ function Orders() {
         )}
 
         {!loading && orders.length === 0 && (
-          <div className="premium-card rounded-xl border border-white/10 bg-white/5 p-8 text-center text-white/50">
-            No orders yet
+          <div className="premium-card rounded-xl border border-white/10 bg-white/5 px-6 py-8 text-center">
+            <img
+              src={noOrdersImage}
+              alt="No orders placed yet"
+              width={1230}
+              height={1278}
+              className="mx-auto h-auto w-full max-w-[280px] select-none"
+              draggable="false"
+            />
+            <p className="mt-3 text-lg font-semibold text-white">No orders placed yet</p>
+            <p className="mt-1 text-sm text-white/50">Your placed orders will appear here.</p>
           </div>
         )}
 
@@ -177,7 +210,12 @@ function Orders() {
                   )}
                 </div>
 
-                <StatusStepper status={order.status} />
+                <StatusStepper status={order.status} message={order.status_message} />
+                {order.payment_status === "paid" && order.status === "approved" && (
+                  <p className="mt-3 rounded-lg border border-yellow-400/25 bg-yellow-400/10 px-3 py-2 text-center text-xs font-semibold text-yellow-200">
+                    PAID – Awaiting Admin Batch
+                  </p>
+                )}
 
                 <div className="mt-3 space-y-2">
                   {(order.items || []).map((item) => (
@@ -202,9 +240,16 @@ function Orders() {
                       {item.request_reason && (
                         <div className="mt-1 text-xs text-white/35">Reason: {item.request_reason}</div>
                       )}
+                      {item.delivery_speed && item.delivery_speed !== "standard" && (
+                        <div className="mt-1 text-xs font-medium text-yellow-300">
+                          {item.delivery_speed === "fastest" ? "Fastest" : "Faster"} delivery
+                          {item.delivery_estimated ? ` · ${item.delivery_estimated}` : ""}
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
+                {order.status === "delivered" && <OrderFeedback orderId={order.id} />}
               </motion.div>
             ))}
         </div>

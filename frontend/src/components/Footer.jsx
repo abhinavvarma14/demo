@@ -1,6 +1,8 @@
 import { Link } from "react-router-dom"
+import { usePublicContactNumber } from "../utils/contactSettings"
 
 function Footer() {
+  const phoneNumber = usePublicContactNumber()
   return (
     <footer className="w-full border-t border-white/10 bg-white/5 backdrop-blur text-center text-xs text-gray-400">
       <div className="mx-auto max-w-5xl px-4 py-3 pb-20">
@@ -23,7 +25,7 @@ function Footer() {
         </div>
 
         <div className="mt-3 space-y-1">          <p>
-            Contact: <a className="hover:text-yellow-400 transition" href="tel:9966030017">9966030017</a>
+            Contact: <a className="hover:text-yellow-400 transition" href={`tel:${phoneNumber}`}>{phoneNumber}</a>
           </p>
           <p>© 2026 Batprint. All rights reserved.</p>
         </div>

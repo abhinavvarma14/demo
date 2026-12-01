@@ -1,8 +1,12 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { Upload } from "lucide-react"
+import { LayoutGrid, Search, Upload } from "lucide-react"
 import API from "../api/api"
 import BookCard from "../components/BookCard"
+import EmptyState from "../components/EmptyState"
+import noBooksImage from "../assets/empty-states/no-books.png"
+import noBooksAvailableImage from "../assets/empty-states/no-books-available.png"
+import refreshImage from "../assets/empty-states/refresh.png"
 import SearchBar from "../components/SearchBar"
 import TopBannerCarousel from "../components/TopBannerCarousel"
 import toast from "react-hot-toast"
@@ -30,8 +34,13 @@ function Home(){
   })
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState(false)
+  const searchInputRef = useRef(null)
 
   useEffect(() => {
+    // Railway can take a moment to wake up. Do not leave visitors staring at
+    // placeholder cards while the catalogue request is still in flight.
+    const loadingFallback = window.setTimeout(() => setLoading(false), 900)
+
     const fetchBooks = async () => {
       try {
         setLoadError(false)
@@ -47,6 +56,7 @@ function Home(){
     }
 
     fetchBooks()
+    return () => window.clearTimeout(loadingFallback)
   }, [])
 
   useEffect(() => {
@@ -67,6 +77,23 @@ function Home(){
     })
   }, [books, search, selectedYear])
 
+  const searchTerm = search.trim()
+  const filtersActive = Boolean(searchTerm) || selectedYear !== "all"
+
+  // "Try a Different Search": jump to the search box with the old text selected so typing replaces it.
+  const focusSearch = () => {
+    window.scrollTo({ top: 0, behavior: "smooth" })
+    searchInputRef.current?.focus({ preventScroll: true })
+    searchInputRef.current?.select()
+  }
+
+  // "Browse Categories": categories here are the year filters, so clear the search and show every year.
+  const browseAll = () => {
+    setSearch("")
+    setSelectedYear("all")
+    window.scrollTo({ top: 0, behavior: "smooth" })
+  }
+
   return(
 
     <div className="pt-28 pb-24 px-4">
@@ -74,6 +101,7 @@ function Home(){
         <SearchBar
           value={search}
           onChange={setSearch}
+          inputRef={searchInputRef}
           placeholder="Search books, years, or editions"
         />
       </div>
@@ -108,15 +136,70 @@ function Home(){
         )}
 
         {!loading && loadError && (
-          <div className="col-span-2 text-gray-400">
-            Please refresh the page.
+          <div className="empty-state-enter col-span-2 mx-auto w-full max-w-[500px]">
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="relative block w-full rounded-2xl focus:outline-none focus:ring-4 focus:ring-yellow-400/90"
+              aria-label="Refresh the catalogue"
+            >
+              <img
+                src={refreshImage}
+                alt="Please refresh. Something went wrong while loading the catalogue."
+                width={1230}
+                height={1278}
+                className="h-auto w-full select-none"
+                draggable="false"
+              />
+            </button>
           </div>
         )}
 
         {!loading && !loadError && filteredBooks.length === 0 && (
-          <div className="col-span-2 text-gray-400">
-            No books available right now.
-          </div>
+          filtersActive ? (
+            <div className="col-span-2">
+              <EmptyState
+                image={noBooksImage}
+                imageWidth={640}
+                imageHeight={476}
+                imageAlt="No books found"
+                title={<>No <span className="text-yellow-400">Books</span> Found</>}
+                primary={{ label: "Try a Different Search", icon: <Search className="h-[18px] w-[18px]" />, onClick: focusSearch }}
+                secondary={{ label: "Browse Categories", icon: <LayoutGrid className="h-[18px] w-[18px]" />, onClick: browseAll }}
+              >
+                {searchTerm ? (
+                  <>
+                    <p>We couldn&apos;t find any books matching</p>
+                    <p className="break-words font-medium text-yellow-400">&ldquo;{searchTerm}&rdquo;</p>
+                  </>
+                ) : (
+                  <p>We couldn&apos;t find any books in this category.</p>
+                )}
+                <p>Try a different search or explore our categories.</p>
+              </EmptyState>
+            </div>
+          ) : (
+            <div className="empty-state-enter col-span-2 mx-auto w-full max-w-[560px]">
+              <div className="relative">
+                <img
+                  src={noBooksAvailableImage}
+                  alt="No books available right now. Upload a custom book instead."
+                  width={1312}
+                  height={1199}
+                  className="h-auto w-full select-none"
+                  draggable="false"
+                />
+                <button
+                  type="button"
+                  onClick={() => navigate("/upload")}
+                  className="absolute left-[31%] top-[88%] h-[10%] w-[42%] rounded-full focus:outline-none focus-visible:ring-4 focus-visible:ring-yellow-400/90"
+                  aria-label="Upload custom book"
+                >
+                  <span className="sr-only">Upload Custom Book</span>
+                </button>
+              </div>
+            </div>
+          )
         )}
 
         {filteredBooks.map((book) => (

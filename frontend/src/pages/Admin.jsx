@@ -5,7 +5,7 @@ import {
   ShieldCheck, Search, Download, Printer, Truck, CheckCircle2, BookOpen,
   XCircle, Clock, Package, MessageSquare, Image, MoreVertical,
   ChevronRight, ArrowRight, User, Phone, MapPin, Hash, Trash2,
-  FileText, ExternalLink, Filter, RefreshCw
+  FileText, ExternalLink, Filter, RefreshCw, TicketPercent, CreditCard, Gift, Star, Zap
 } from "lucide-react"
 import API, { API_BASE_URL } from "../api/api"
 import toast from "react-hot-toast"
@@ -13,28 +13,40 @@ import { isLoggedIn } from "../utils/auth"
 import { getApiErrorMessage } from "../utils/apiError"
 import DeliveryQueue from "../components/DeliveryQueue"
 import BookCatalogManager from "../components/admin/BookCatalogManager"
+import ReferralManager from "../components/admin/ReferralManager"
 
 const ADMIN_TABS = [
-  { id: "verification", label: "Verification", icon: ShieldCheck },
-  { id: "approved", label: "Approved Queue", icon: Clock },
+  { id: "approved", label: "Paid Orders", icon: Clock },
   { id: "batches", label: "Print Batches", icon: Printer },
   { id: "delivery", label: "Delivery", icon: Truck },
   { id: "catalog", label: "Books", icon: BookOpen },
+  { id: "prices", label: "Prices", icon: Hash },
+  { id: "coupons", label: "Coupons", icon: TicketPercent },
+  { id: "referrals", label: "Referrals", icon: Gift },
+  { id: "feedback", label: "Feedback", icon: Star },
+  { id: "faster-delivery", label: "Faster Delivery", icon: Zap },
+  { id: "settings", label: "Settings", icon: CreditCard },
   { id: "history", label: "History", icon: Package },
   { id: "support", label: "Support", icon: MessageSquare },
   { id: "banners", label: "Banners", icon: Image },
 ]
 
 const TAB_ALIASES = {
-  "": "verification",
-  orders: "verification",
+  "": "approved",
+  orders: "approved",
   printing: "approved",
   "print-queue": "batches",
   batch: "batches",
   books: "catalog",
+  pricing: "prices",
+  coupon: "coupons",
+  referral: "referrals",
+  payment: "settings",
+  "payment-settings": "settings",
+  delivery: "faster-delivery",
 }
 
-const normalizeTab = (value, fallback = "verification") => {
+const normalizeTab = (value, fallback = "approved") => {
   const raw = String(value || fallback).replace(/^\/+|\/+$/g, "")
   const normalized = TAB_ALIASES[raw] || raw
   return ADMIN_TABS.some((tab) => tab.id === normalized) ? normalized : fallback
@@ -64,6 +76,9 @@ function Admin({ defaultSection = "verification" }) {
   const [catalogBooks, setCatalogBooks] = useState([])
   const [catalogLoaded, setCatalogLoaded] = useState(false)
   const [catalogLoading, setCatalogLoading] = useState(false)
+  const [coupons, setCoupons] = useState([])
+  const [couponsLoaded, setCouponsLoaded] = useState(false)
+  const [couponsLoading, setCouponsLoading] = useState(false)
   const [banners, setBanners] = useState([])
   const [bannersLoaded, setBannersLoaded] = useState(false)
   const [bannersLoading, setBannersLoading] = useState(false)
@@ -78,11 +93,51 @@ function Admin({ defaultSection = "verification" }) {
   const [selectedOrders, setSelectedOrders] = useState([])
   const [selectedBatch, setSelectedBatch] = useState(null)
   const [batchApiUnavailable, setBatchApiUnavailable] = useState(false)
+  const [paymentSettings, setPaymentSettings] = useState({ upi_id: "", footer_contact_number: "" })
+  const [paymentSettingsLoaded, setPaymentSettingsLoaded] = useState(false)
+  const [paymentSettingsLoading, setPaymentSettingsLoading] = useState(false)
+  const [paymentSettingsSaving, setPaymentSettingsSaving] = useState(false)
+  const [paymentSettingsStatus, setPaymentSettingsStatus] = useState(null)
+  const [feedback, setFeedback] = useState([])
+  const [feedbackSummary, setFeedbackSummary] = useState({ total: 0, average: 0, distribution: {} })
+  const [feedbackLoaded, setFeedbackLoaded] = useState(false)
+  const [feedbackLoading, setFeedbackLoading] = useState(false)
+  const [feedbackError, setFeedbackError] = useState("")
+  const [deliveryConfig, setDeliveryConfig] = useState(null)
+  const [deliveryConfigLoading, setDeliveryConfigLoading] = useState(false)
+  const [deliveryConfigSaving, setDeliveryConfigSaving] = useState(false)
+  const [priorityOrders, setPriorityOrders] = useState([])
+  const [priorityTab, setPriorityTab] = useState("pricing")
+  const [priorityStatusFilter, setPriorityStatusFilter] = useState("all")
+  const [prioritySpeedFilter, setPrioritySpeedFilter] = useState("all")
+  const [priorityActionLoading, setPriorityActionLoading] = useState("")
+  const [pdfPricing, setPdfPricing] = useState({
+    customer_single_rate: "",
+    customer_double_rate: "",
+    customer_additional_charge: "",
+    vendor_single_rate: "",
+    vendor_double_rate: "",
+    vendor_additional_charge: "",
+  })
+  const [pdfPricingLoaded, setPdfPricingLoaded] = useState(false)
+  const [pdfPricingLoading, setPdfPricingLoading] = useState(false)
+  const [pdfPricingSaving, setPdfPricingSaving] = useState(false)
   
   const [bannerForm, setBannerForm] = useState({
     title: "", subtitle: "", link: "", clickable: false, active: true, image: null
   })
   const [editingBannerId, setEditingBannerId] = useState(null)
+  const [couponForm, setCouponForm] = useState({
+    code: "",
+    discount_type: "fixed",
+    discount_value: "",
+    usage_type: "unlimited",
+    max_uses: "",
+    min_cart_value: "",
+    max_cart_value: "",
+    status: "active",
+  })
+  const [editingCouponId, setEditingCouponId] = useState(null)
 
   const messagesEndRef = useRef(null)
   const selectAllApprovedRef = useRef(null)
@@ -137,6 +192,90 @@ function Admin({ defaultSection = "verification" }) {
     }
   }, [catalogLoaded, catalogLoading])
 
+  const fetchCoupons = useCallback(async (force = false) => {
+    if (couponsLoading || (!force && couponsLoaded)) return
+
+    try {
+      setCouponsLoading(true)
+      const response = await API.get("/admin/coupons", { cache: false })
+      setCoupons(Array.isArray(response.data) ? response.data : [])
+      setCouponsLoaded(true)
+    } catch (error) {
+      toast.error(getApiErrorMessage(error, "Failed to load coupons"))
+    } finally {
+      setCouponsLoading(false)
+    }
+  }, [couponsLoaded, couponsLoading])
+  const fetchPaymentSettings = useCallback(async (force = false) => {
+    if (paymentSettingsLoading || (!force && paymentSettingsLoaded)) return
+
+    try {
+      setPaymentSettingsLoading(true)
+      const response = await API.get("/admin/settings/payment", { cache: false })
+      setPaymentSettings({
+        upi_id: response.data?.upi_id || "",
+        footer_contact_number: response.data?.footer_contact_number || "9966030017",
+      })
+      setPaymentSettingsLoaded(true)
+    } catch (error) {
+      toast.error(getApiErrorMessage(error, "Unable to load payment settings"))
+    } finally {
+      setPaymentSettingsLoading(false)
+    }
+  }, [paymentSettingsLoaded, paymentSettingsLoading])
+
+  const fetchPdfPricing = useCallback(async (force = false) => {
+    if (pdfPricingLoading || (!force && pdfPricingLoaded)) return
+
+    try {
+      setPdfPricingLoading(true)
+      const response = await API.get("/admin/settings/pdf-pricing", { cache: false })
+      setPdfPricing({
+        customer_single_rate: String(response.data?.customer_single_rate ?? ""),
+        customer_double_rate: String(response.data?.customer_double_rate ?? ""),
+        customer_additional_charge: String(response.data?.customer_additional_charge ?? ""),
+        vendor_single_rate: response.data?.vendor_single_rate == null ? "" : String(response.data.vendor_single_rate),
+        vendor_double_rate: response.data?.vendor_double_rate == null ? "" : String(response.data.vendor_double_rate),
+        vendor_additional_charge: response.data?.vendor_additional_charge == null ? "" : String(response.data.vendor_additional_charge),
+      })
+      setPdfPricingLoaded(true)
+    } catch (error) {
+      toast.error(getApiErrorMessage(error, "Unable to load PDF pricing"))
+    } finally {
+      setPdfPricingLoading(false)
+    }
+  }, [pdfPricingLoaded, pdfPricingLoading])
+
+  const fetchFeedback = useCallback(async (force = false) => {
+    if (feedbackLoading || (!force && (feedbackLoaded || feedbackError))) return
+    try {
+      setFeedbackLoading(true)
+      setFeedbackError("")
+      const response = await API.get("/admin/feedback", { cache: false })
+      setFeedback(response.data?.items || [])
+      setFeedbackSummary(response.data?.summary || { total: 0, average: 0, distribution: {} })
+      setFeedbackLoaded(true)
+    } catch (error) {
+      const message = getApiErrorMessage(error, "Unable to load feedback")
+      setFeedbackError(message)
+      toast.error(message)
+    } finally {
+      setFeedbackLoading(false)
+    }
+  }, [feedbackError, feedbackLoaded, feedbackLoading])
+
+  const fetchFasterDelivery = useCallback(async () => {
+    try {
+      setDeliveryConfigLoading(true)
+      const [settingsResponse, ordersResponse] = await Promise.all([
+        API.get("/admin/faster-delivery/settings", { cache: false }),
+        API.get("/admin/faster-delivery/orders", { cache: false }),
+      ])
+      setDeliveryConfig(settingsResponse.data?.options || null)
+      setPriorityOrders(Array.isArray(ordersResponse.data) ? ordersResponse.data : [])
+    } catch (error) { toast.error(getApiErrorMessage(error, "Unable to load faster delivery.")) } finally { setDeliveryConfigLoading(false) }
+  }, [])
+
   const fetchBanners = useCallback(async (force = false) => {
     if (bannersLoading || (!force && bannersLoaded)) return
 
@@ -170,9 +309,53 @@ function Admin({ defaultSection = "verification" }) {
 
   useEffect(() => {
     if (activeTab === "catalog") fetchCatalogBooks()
+    if (activeTab === "coupons") fetchCoupons()
+    if (activeTab === "prices") fetchPdfPricing()
+    if (activeTab === "settings") fetchPaymentSettings()
+    if (activeTab === "feedback") fetchFeedback()
+    if (activeTab === "faster-delivery") fetchFasterDelivery()
     if (activeTab === "banners") fetchBanners()
     if (activeTab === "support") fetchSupportThreads()
-  }, [activeTab, fetchBanners, fetchCatalogBooks, fetchSupportThreads])
+  }, [activeTab, fetchBanners, fetchCatalogBooks, fetchCoupons, fetchFasterDelivery, fetchFeedback, fetchPaymentSettings, fetchPdfPricing, fetchSupportThreads])
+
+  const saveDeliveryConfig = async () => {
+    if (!deliveryConfig) return
+    try {
+      setDeliveryConfigSaving(true)
+      const response = await API.put("/admin/faster-delivery/settings", {
+        standard_estimated: deliveryConfig.standard.estimated,
+        faster_price: Number(deliveryConfig.faster.price),
+        faster_estimated: deliveryConfig.faster.estimated,
+        faster_enabled: deliveryConfig.faster.enabled,
+        fastest_price: Number(deliveryConfig.fastest.price),
+        fastest_estimated: deliveryConfig.fastest.estimated,
+        fastest_enabled: deliveryConfig.fastest.enabled,
+      })
+      setDeliveryConfig(response.data.options)
+      toast.success(response.data.message || "Faster delivery settings updated.")
+    } catch (error) { toast.error(getApiErrorMessage(error, "Unable to save delivery settings.")) } finally { setDeliveryConfigSaving(false) }
+  }
+
+  const updatePriorityStatus = async (order, status) => {
+    if (status === (order.priority_fulfilment_status || "pending")) return
+    setPriorityActionLoading(String(order.id))
+    try {
+      const response = await API.patch(`/admin/faster-delivery/orders/${order.id}`, { status })
+      setPriorityOrders((current) => current.map((item) => item.id === order.id
+        ? { ...item, priority_fulfilment_status: response.data.status }
+        : item))
+      toast.success("Priority delivery status updated")
+    } catch (error) {
+      toast.error(getApiErrorMessage(error, "Unable to update priority delivery."))
+    } finally {
+      setPriorityActionLoading("")
+    }
+  }
+
+  const filteredPriorityOrders = useMemo(() => priorityOrders.filter((order) => (
+    (priorityStatusFilter === "all" || (order.priority_fulfilment_status || "pending") === priorityStatusFilter)
+    && (prioritySpeedFilter === "all" || (order.priority_speeds || []).includes(prioritySpeedFilter))
+  )), [priorityOrders, prioritySpeedFilter, priorityStatusFilter])
 
   useEffect(() => {
     if (activeThread) {
@@ -193,17 +376,6 @@ function Admin({ defaultSection = "verification" }) {
   }, [messages])
 
   // Filters
-  const filteredVerification = useMemo(() => {
-    const term = search.toLowerCase().trim()
-    return orders.filter(o => o.status === "pending_verification")
-      .filter(o => !term || 
-        (o.utr_number?.toLowerCase().includes(term) || 
-         o.transaction_id?.toLowerCase().includes(term) ||
-         o.user_name?.toLowerCase().includes(term) ||
-         o.phone_number?.includes(term))
-      )
-  }, [orders, search])
-
   const approvedQueue = useMemo(
     () => orders.filter(o => o.status === "approved" && !o.batch_ref_id),
     [orders]
@@ -267,6 +439,17 @@ function Admin({ defaultSection = "verification" }) {
       setActionLoading("")
     }
   }
+
+  // Keep this page's order list in step with an approve/reject made in the payment verification tab,
+  // so the Approved Queue is correct without reloading every order.
+  const handlePaymentDecided = useCallback((updatedOrder) => {
+    if (!updatedOrder?.id) return
+    setOrders((current) => (
+      current.some((order) => order.id === updatedOrder.id)
+        ? current.map((order) => (order.id === updatedOrder.id ? { ...order, ...updatedOrder } : order))
+        : [updatedOrder, ...current]
+    ))
+  }, [])
 
   const handleCreateBatch = async () => {
     if (batchApiUnavailable) {
@@ -422,6 +605,186 @@ function Admin({ defaultSection = "verification" }) {
     }
   }
 
+  const resetCouponForm = () => {
+    setEditingCouponId(null)
+    setCouponForm({
+      code: "",
+      discount_type: "fixed",
+      discount_value: "",
+      usage_type: "unlimited",
+      max_uses: "",
+      min_cart_value: "",
+      max_cart_value: "",
+      status: "active",
+    })
+  }
+
+  const buildCouponPayload = () => ({
+    code: couponForm.code.trim().toUpperCase(),
+    discount_type: couponForm.discount_type,
+    discount_value: Number(couponForm.discount_value),
+    usage_type: couponForm.usage_type,
+    max_uses: couponForm.usage_type === "limited" ? Number(couponForm.max_uses) : null,
+    min_cart_value: Number(couponForm.min_cart_value || 0),
+    max_cart_value: couponForm.max_cart_value === "" ? null : Number(couponForm.max_cart_value),
+    status: couponForm.status,
+  })
+
+  const saveCoupon = async () => {
+    const payload = buildCouponPayload()
+    if (!payload.code) return toast.error("Coupon code is required")
+    if (!payload.discount_value || payload.discount_value <= 0) return toast.error("Discount value must be greater than zero")
+    if (payload.usage_type === "limited" && (!payload.max_uses || payload.max_uses <= 0)) {
+      return toast.error("Maximum uses is required")
+    }
+
+    try {
+      setActionLoading("coupon-save")
+      if (editingCouponId) {
+        await API.put(`/admin/coupons/${editingCouponId}`, payload)
+        toast.success("Coupon updated")
+      } else {
+        await API.post("/admin/coupons", payload)
+        toast.success("Coupon created")
+      }
+      resetCouponForm()
+      await fetchCoupons(true)
+    } catch (error) {
+      toast.error(getApiErrorMessage(error, "Unable to save coupon"))
+    } finally {
+      setActionLoading("")
+    }
+  }
+
+  const startEditCoupon = (coupon) => {
+    setEditingCouponId(coupon.id)
+    setCouponForm({
+      code: coupon.code || "",
+      discount_type: coupon.discount_type || "fixed",
+      discount_value: String(coupon.discount_value || ""),
+      usage_type: coupon.usage_type || "unlimited",
+      max_uses: coupon.max_uses ? String(coupon.max_uses) : "",
+      min_cart_value: coupon.min_cart_value ? String(coupon.min_cart_value) : "",
+      max_cart_value: coupon.max_cart_value ? String(coupon.max_cart_value) : "",
+      status: coupon.status === "inactive" ? "inactive" : "active",
+    })
+  }
+
+  const disableCoupon = async (couponId) => {
+    try {
+      setActionLoading(`coupon-disable-${couponId}`)
+      await API.patch(`/admin/coupons/${couponId}/disable`)
+      toast.success("Coupon disabled")
+      await fetchCoupons(true)
+    } catch (error) {
+      toast.error(getApiErrorMessage(error, "Unable to disable coupon"))
+    } finally {
+      setActionLoading("")
+    }
+  }
+
+  const deleteCoupon = async (couponId) => {
+    if (!window.confirm("Delete this coupon? It will never be usable again.")) return
+    try {
+      setActionLoading(`coupon-delete-${couponId}`)
+      await API.delete(`/admin/coupons/${couponId}`)
+      toast.success("Coupon deleted")
+      await fetchCoupons(true)
+    } catch (error) {
+      toast.error(getApiErrorMessage(error, "Unable to delete coupon"))
+    } finally {
+      setActionLoading("")
+    }
+  }
+
+  const savePaymentSettings = async () => {
+    try {
+      setPaymentSettingsSaving(true)
+      setPaymentSettingsStatus(null)
+      const response = await API.put("/admin/settings/payment", {
+        upi_id: paymentSettings.upi_id.trim() || null,
+        footer_contact_number: paymentSettings.footer_contact_number,
+      })
+      setPaymentSettings({
+        upi_id: response.data?.upi_id || paymentSettings.upi_id,
+        footer_contact_number: response.data?.footer_contact_number || paymentSettings.footer_contact_number,
+      })
+      setPaymentSettingsLoaded(true)
+      await fetchPaymentSettings(true)
+      const message = response.data?.message || "Settings updated successfully."
+      setPaymentSettingsStatus({ type: "success", message })
+      toast.success(message)
+    } catch (error) {
+      const message = getApiErrorMessage(error, "Unable to update settings. Please try again.")
+      setPaymentSettingsStatus({ type: "error", message })
+      toast.error(message)
+    } finally {
+      setPaymentSettingsSaving(false)
+    }
+  }
+
+  const updatePdfPricingField = (field, value) => {
+    setPdfPricing((current) => ({ ...current, [field]: value }))
+  }
+
+  const savePdfPricing = async () => {
+    const payload = {
+      customer_single_rate: Number(pdfPricing.customer_single_rate),
+      customer_double_rate: Number(pdfPricing.customer_double_rate),
+      customer_additional_charge: Number(pdfPricing.customer_additional_charge),
+      vendor_single_rate: pdfPricing.vendor_single_rate === "" ? null : Number(pdfPricing.vendor_single_rate),
+      vendor_double_rate: pdfPricing.vendor_double_rate === "" ? null : Number(pdfPricing.vendor_double_rate),
+      vendor_additional_charge: pdfPricing.vendor_additional_charge === "" ? null : Number(pdfPricing.vendor_additional_charge),
+    }
+
+    if (
+      !Number.isFinite(payload.customer_single_rate) ||
+      !Number.isFinite(payload.customer_double_rate) ||
+      !Number.isFinite(payload.customer_additional_charge) ||
+      payload.customer_single_rate < 0 ||
+      payload.customer_double_rate < 0 ||
+      payload.customer_additional_charge < 0
+    ) {
+      toast.error("Enter a valid customer price.")
+      return
+    }
+    if (
+      [payload.vendor_single_rate, payload.vendor_double_rate, payload.vendor_additional_charge]
+        .some((value) => value !== null && (!Number.isFinite(value) || value < 0))
+    ) {
+      toast.error("Enter a valid vendor cost.")
+      return
+    }
+
+    try {
+      setPdfPricingSaving(true)
+      const response = await API.put("/admin/settings/pdf-pricing", payload)
+      setPdfPricing({
+        customer_single_rate: String(response.data?.customer_single_rate ?? ""),
+        customer_double_rate: String(response.data?.customer_double_rate ?? ""),
+        customer_additional_charge: String(response.data?.customer_additional_charge ?? ""),
+        vendor_single_rate: response.data?.vendor_single_rate == null ? "" : String(response.data.vendor_single_rate),
+        vendor_double_rate: response.data?.vendor_double_rate == null ? "" : String(response.data.vendor_double_rate),
+        vendor_additional_charge: response.data?.vendor_additional_charge == null ? "" : String(response.data.vendor_additional_charge),
+      })
+      setPdfPricingLoaded(true)
+      setCatalogLoaded(false)
+      toast.success(response.data?.message || "Prices updated successfully.")
+    } catch (error) {
+      toast.error(getApiErrorMessage(error, "Unable to update PDF pricing"))
+    } finally {
+      setPdfPricingSaving(false)
+    }
+  }
+
+  const pageTitle = activeTab === "settings"
+    ? "Settings"
+    : activeTab === "feedback"
+      ? "Customer Feedback"
+      : activeTab === "faster-delivery"
+        ? "Faster Delivery"
+        : "Workflow"
+
   return (
     <div className="min-h-screen pt-20 pb-28 px-4 bg-[#0a0a0a]">
       <div className="max-w-7xl mx-auto">
@@ -432,7 +795,7 @@ function Admin({ defaultSection = "verification" }) {
               <ShieldCheck className="w-5 h-5" />
               <span className="text-xs font-bold uppercase tracking-widest">Admin Dashboard</span>
             </div>
-            <h1 className="text-3xl font-black text-white">Workflow</h1>
+            <h1 className="text-3xl font-black text-white">{pageTitle}</h1>
           </div>
           <div className="flex gap-2">
             <button 
@@ -441,15 +804,17 @@ function Admin({ defaultSection = "verification" }) {
             >
               <RefreshCw className={`w-5 h-5 ${loading ? "animate-spin" : ""}`} />
             </button>
-            <div className="relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-white/30" />
-              <input 
-                value={search}
-                onChange={e => setSearch(e.target.value)}
-                placeholder="Search orders, UTR..."
-                className="pl-10 pr-4 py-2.5 bg-white/5 border border-white/10 rounded-xl text-white outline-none focus:border-yellow-400/50 w-64"
-              />
-            </div>
+            {activeTab !== "verification" && (
+              <div className="relative">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-white/30" />
+                <input 
+                  value={search}
+                  onChange={e => setSearch(e.target.value)}
+                  placeholder="Search orders, UTR..."
+                  className="pl-10 pr-4 py-2.5 bg-white/5 border border-white/10 rounded-xl text-white outline-none focus:border-yellow-400/50 w-64"
+                />
+              </div>
+            )}
           </div>
         </div>
 
@@ -489,85 +854,7 @@ function Admin({ defaultSection = "verification" }) {
           ) : (
             <div>
 
-              {(activeTab === "verification") && (
-                <div className="grid gap-4">
-                  {filteredVerification.length === 0 ? (
-                    <div className="p-20 text-center text-white/20 border-2 border-dashed border-white/5 rounded-3xl">
-                      <ShieldCheck className="w-12 h-12 mx-auto mb-4 opacity-10" />
-                      No pending verifications
-                    </div>
-                  ) : (
-                    filteredVerification.map(order => (
-                      <div key={order.id} className="premium-card bg-white/5 border border-white/10 rounded-2xl p-5 hover:border-white/20 transition group">
-                        <div className="flex flex-col lg:flex-row justify-between gap-6">
-                          <div className="flex-1">
-                            <div className="flex items-center gap-3 mb-4">
-                              <span className="text-xs font-bold px-2 py-1 bg-white/10 rounded text-white/60">ID #{order.id}</span>
-                              <span className="text-xs font-bold px-2 py-1 bg-yellow-400/10 text-yellow-400 rounded">PENDING VERIFICATION</span>
-                              {order.fraud_flag && <span className="text-xs font-bold px-2 py-1 bg-red-400 text-black rounded animate-pulse">FRAUD ALERT</span>}
-                            </div>
-                            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                              <div>
-                                <p className="text-[10px] uppercase tracking-wider text-white/30 mb-1">Customer</p>
-                                <p className="font-bold text-white">{order.user_name}</p>
-                              </div>
-                              <div>
-                                <p className="text-[10px] uppercase tracking-wider text-white/30 mb-1">UTR Number</p>
-                                <p className="font-mono text-sm text-yellow-300 font-bold">{order.utr_number || "-"}</p>
-                              </div>
-                              <div>
-                                <p className="text-[10px] uppercase tracking-wider text-white/30 mb-1">Transaction ID</p>
-                                <p className="font-mono text-sm text-white/70">{order.transaction_id || "-"}</p>
-                              </div>
-                              <div>
-                                <p className="text-[10px] uppercase tracking-wider text-white/30 mb-1">Amount</p>
-                                <p className="text-2xl font-black text-yellow-400">{formatAmount(order.total_amount)}</p>
-                              </div>
-                            </div>
-                            {order.items?.some((item) => item.item_type === "pdf" || item.stored_filename) && (
-                              <div className="mt-4 flex flex-wrap gap-2">
-                                {order.items.filter((item) => item.item_type === "pdf" || item.stored_filename).map((item) => (
-                                  item.stored_filename ? (
-                                    <a
-                                      key={item.id}
-                                      href={`${API_BASE_URL}/uploads/${item.stored_filename}`}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="rounded-lg border border-blue-400/20 bg-blue-400/10 px-2.5 py-1 text-xs font-medium text-blue-200 transition hover:bg-blue-400 hover:text-black"
-                                    >
-                                      Custom PDF: {item.original_filename || item.item_name || "Unnamed file"}
-                                    </a>
-                                  ) : (
-                                    <span key={item.id} className="rounded-lg border border-blue-400/20 bg-blue-400/10 px-2.5 py-1 text-xs font-medium text-blue-200">
-                                      Custom PDF: {item.original_filename || item.item_name || "Unnamed file"}
-                                    </span>
-                                  )
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                          <div className="flex items-center gap-3 border-t lg:border-t-0 lg:border-l border-white/5 pt-4 lg:pt-0 lg:pl-6">
-                            <button 
-                              onClick={() => updateOrderStatus(order.id, "approved")}
-                              disabled={actionLoading === `order-${order.id}-approved`}
-                              className="px-6 py-3 bg-green-500 text-black font-bold rounded-xl hover:bg-green-400 transition disabled:opacity-50"
-                            >
-                              Approve
-                            </button>
-                            <button 
-                              onClick={() => updateOrderStatus(order.id, "rejected")}
-                              disabled={actionLoading === `order-${order.id}-rejected`}
-                              className="px-6 py-3 bg-red-500 text-black font-bold rounded-xl hover:bg-red-400 transition disabled:opacity-50"
-                            >
-                              Reject
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              )}
+              {activeTab === "referrals" && <ReferralManager />}
 
               {(activeTab === "approved" || activeTab === "printing") && (
                 <div>
@@ -581,7 +868,7 @@ function Admin({ defaultSection = "verification" }) {
                         onChange={toggleAllApprovedOrders}
                         className="h-5 w-5 accent-yellow-400"
                       />
-                      <span>Select all approved</span>
+                      <span>Select all paid orders</span>
                       <span className="rounded-full bg-white/10 px-2 py-0.5 text-xs text-white/55">
                         {selectedApprovedCount}/{approvedQueue.length}
                       </span>
@@ -592,7 +879,7 @@ function Admin({ defaultSection = "verification" }) {
                       className="px-6 py-3 bg-yellow-400 text-black font-bold rounded-xl hover:bg-yellow-300 transition disabled:opacity-30 flex items-center gap-2"
                     >
                       <Package className="w-4 h-4" />
-                      Create Print Batch ({selectedOrders.length})
+                      Create Batch ({selectedOrders.length})
                     </button>
                   </div>
                   {batchApiUnavailable && (
@@ -604,7 +891,7 @@ function Admin({ defaultSection = "verification" }) {
                     {approvedQueue.length === 0 ? (
                       <div className="p-16 text-center text-white/25 border-2 border-dashed border-white/5 rounded-3xl">
                         <Package className="w-10 h-10 mx-auto mb-3 opacity-20" />
-                        No approved orders ready for batching
+                        No paid orders awaiting batch
                       </div>
                     ) : approvedQueue.map(order => (
                       <div 
@@ -633,6 +920,9 @@ function Admin({ defaultSection = "verification" }) {
                             </div>
                             <div className="text-right font-black text-yellow-400">
                               {formatAmount(order.total_amount)}
+                              <p className="text-[10px] font-bold text-green-300">
+                                Profit {order.profit == null ? "Not set" : formatAmount(order.profit)}
+                              </p>
                             </div>
                           </div>
                         </div>
@@ -669,6 +959,14 @@ function Admin({ defaultSection = "verification" }) {
                         <div className="p-3 bg-white/5 rounded-xl">
                           <p className="text-[10px] text-white/30 uppercase mb-1">Revenue</p>
                           <p className="text-lg font-bold text-yellow-400">{formatAmount(batch.total_revenue)}</p>
+                        </div>
+                        <div className="p-3 bg-white/5 rounded-xl">
+                          <p className="text-[10px] text-white/30 uppercase mb-1">Vendor Cost</p>
+                          <p className="text-lg font-bold text-white">{batch.total_vendor_cost == null ? "Not set" : formatAmount(batch.total_vendor_cost)}</p>
+                        </div>
+                        <div className="p-3 bg-white/5 rounded-xl">
+                          <p className="text-[10px] text-white/30 uppercase mb-1">Profit</p>
+                          <p className="text-lg font-bold text-green-300">{batch.total_profit == null ? "Not set" : formatAmount(batch.total_profit)}</p>
                         </div>
                       </div>
 
@@ -725,6 +1023,335 @@ function Admin({ defaultSection = "verification" }) {
                   onRefresh={fetchCatalogBooks}
                 />
               )}
+
+              {activeTab === "coupons" && (
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+                  <div className="lg:col-span-1">
+                    <div className="premium-card bg-white/5 border border-white/10 rounded-2xl p-6 sticky top-24">
+                      <div className="flex items-center gap-2 mb-6">
+                        <TicketPercent className="w-5 h-5 text-yellow-400" />
+                        <h3 className="text-xl font-bold text-white">{editingCouponId ? "Edit Coupon" : "Create Coupon"}</h3>
+                      </div>
+                      <div className="space-y-4">
+                        <label className="block">
+                          <span className="text-[10px] uppercase text-white/40 font-bold ml-1">Coupon Code</span>
+                          <input
+                            value={couponForm.code}
+                            onChange={e => setCouponForm(prev => ({ ...prev, code: e.target.value.toUpperCase() }))}
+                            placeholder="WELCOME50"
+                            className="mt-1 w-full p-3 bg-black/40 border border-white/10 rounded-xl text-white outline-none focus:border-yellow-400/50"
+                          />
+                        </label>
+
+                        <div className="grid grid-cols-2 gap-3">
+                          <label>
+                            <span className="text-[10px] uppercase text-white/40 font-bold ml-1">Discount Type</span>
+                            <select
+                              value={couponForm.discount_type}
+                              onChange={e => setCouponForm(prev => ({ ...prev, discount_type: e.target.value }))}
+                              className="mt-1 w-full p-3 bg-black/40 border border-white/10 rounded-xl text-white outline-none focus:border-yellow-400/50"
+                            >
+                              <option value="fixed" className="bg-black">Fixed Amount</option>
+                              <option value="percentage" className="bg-black">Percentage</option>
+                            </select>
+                          </label>
+                          <label>
+                            <span className="text-[10px] uppercase text-white/40 font-bold ml-1">Discount Value</span>
+                            <input
+                              value={couponForm.discount_value}
+                              onChange={e => setCouponForm(prev => ({ ...prev, discount_value: e.target.value }))}
+                              inputMode="decimal"
+                              placeholder={couponForm.discount_type === "fixed" ? "50" : "10"}
+                              className="mt-1 w-full p-3 bg-black/40 border border-white/10 rounded-xl text-white outline-none focus:border-yellow-400/50"
+                            />
+                          </label>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          {[
+                            ["unlimited", "Unlimited Users"],
+                            ["limited", "Limited Users"],
+                          ].map(([value, label]) => (
+                            <button
+                              key={value}
+                              type="button"
+                              onClick={() => setCouponForm(prev => ({ ...prev, usage_type: value }))}
+                              className={`rounded-xl border px-3 py-3 text-sm font-bold transition ${
+                                couponForm.usage_type === value
+                                  ? "border-yellow-400 bg-yellow-400 text-black"
+                                  : "border-white/10 bg-white/5 text-white/60 hover:text-white"
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+
+                        {couponForm.usage_type === "limited" && (
+                          <label className="block">
+                            <span className="text-[10px] uppercase text-white/40 font-bold ml-1">Maximum Uses</span>
+                            <input
+                              value={couponForm.max_uses}
+                              onChange={e => setCouponForm(prev => ({ ...prev, max_uses: e.target.value.replace(/\D/g, "") }))}
+                              inputMode="numeric"
+                              placeholder="100 users"
+                              className="mt-1 w-full p-3 bg-black/40 border border-white/10 rounded-xl text-white outline-none focus:border-yellow-400/50"
+                            />
+                          </label>
+                        )}
+
+                        <div className="grid grid-cols-2 gap-3">
+                          <label>
+                            <span className="text-[10px] uppercase text-white/40 font-bold ml-1">Minimum Cart</span>
+                            <input
+                              value={couponForm.min_cart_value}
+                              onChange={e => setCouponForm(prev => ({ ...prev, min_cart_value: e.target.value }))}
+                              inputMode="decimal"
+                              placeholder="300"
+                              className="mt-1 w-full p-3 bg-black/40 border border-white/10 rounded-xl text-white outline-none focus:border-yellow-400/50"
+                            />
+                          </label>
+                          <label>
+                            <span className="text-[10px] uppercase text-white/40 font-bold ml-1">Maximum Cart</span>
+                            <input
+                              value={couponForm.max_cart_value}
+                              onChange={e => setCouponForm(prev => ({ ...prev, max_cart_value: e.target.value }))}
+                              inputMode="decimal"
+                              placeholder="Optional"
+                              className="mt-1 w-full p-3 bg-black/40 border border-white/10 rounded-xl text-white outline-none focus:border-yellow-400/50"
+                            />
+                          </label>
+                        </div>
+
+                        <select
+                          value={couponForm.status}
+                          onChange={e => setCouponForm(prev => ({ ...prev, status: e.target.value }))}
+                          className="w-full p-3 bg-black/40 border border-white/10 rounded-xl text-white outline-none focus:border-yellow-400/50"
+                        >
+                          <option value="active" className="bg-black">Active</option>
+                          <option value="inactive" className="bg-black">Inactive</option>
+                        </select>
+
+                        <div className="flex gap-2 pt-2">
+                          <button
+                            onClick={saveCoupon}
+                            disabled={actionLoading === "coupon-save"}
+                            className="flex-1 py-3 bg-yellow-400 text-black font-bold rounded-xl hover:bg-yellow-300 transition disabled:opacity-60"
+                          >
+                            {actionLoading === "coupon-save" ? "Saving..." : editingCouponId ? "Save Changes" : "Create Coupon"}
+                          </button>
+                          {editingCouponId && (
+                            <button onClick={resetCouponForm} className="px-4 py-3 bg-white/10 text-white rounded-xl">
+                              Cancel
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="lg:col-span-2 space-y-4">
+                    {couponsLoading ? (
+                      [1, 2, 3].map(item => <div key={item} className="h-36 bg-white/5 rounded-2xl animate-pulse border border-white/10" />)
+                    ) : coupons.length === 0 ? (
+                      <div className="p-16 text-center text-white/25 border-2 border-dashed border-white/5 rounded-3xl">
+                        <TicketPercent className="w-12 h-12 mx-auto mb-4 opacity-10" />
+                        No coupons created yet
+                      </div>
+                    ) : coupons.map(coupon => (
+                      <div key={coupon.id} className="premium-card bg-white/5 border border-white/10 rounded-2xl p-5">
+                        <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h4 className="text-xl font-black text-white">{coupon.code}</h4>
+                              <span className={`text-[10px] font-black px-2 py-1 rounded ${
+                                coupon.status === "active" ? "bg-green-400/15 text-green-300" :
+                                coupon.status === "inactive" ? "bg-white/10 text-white/45" :
+                                coupon.status === "expired" ? "bg-orange-400/15 text-orange-300" :
+                                "bg-red-400/15 text-red-300"
+                              }`}>
+                                {coupon.status?.toUpperCase()}
+                              </span>
+                            </div>
+                            <p className="mt-1 text-sm text-white/45">
+                              {coupon.discount_type === "percentage" ? `${coupon.discount_value}% off` : `${formatAmount(coupon.discount_value)} off`}
+                              {coupon.min_cart_value ? ` on cart above ${formatAmount(coupon.min_cart_value)}` : ""}
+                              {coupon.max_cart_value ? ` up to ${formatAmount(coupon.max_cart_value)}` : ""}
+                            </p>
+                          </div>
+                          <div className="flex gap-2">
+                            <button onClick={() => startEditCoupon(coupon)} className="px-3 py-2 bg-white/10 text-white text-xs font-bold rounded-lg hover:bg-white/20 transition">
+                              Edit
+                            </button>
+                            <button onClick={() => disableCoupon(coupon.id)} disabled={coupon.status !== "active"} className="px-3 py-2 bg-white/5 text-white/60 text-xs font-bold rounded-lg hover:bg-white/10 transition disabled:opacity-30">
+                              Disable
+                            </button>
+                            <button onClick={() => deleteCoupon(coupon.id)} className="p-2 bg-red-400/10 text-red-400 rounded-lg hover:bg-red-400 hover:text-black transition">
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="mt-5 grid grid-cols-2 md:grid-cols-4 gap-3">
+                          <div className="rounded-xl bg-black/25 border border-white/10 p-3">
+                            <p className="text-[10px] uppercase text-white/30 font-bold">Total Uses</p>
+                            <p className="mt-1 text-lg font-black text-white">{coupon.total_uses || 0}</p>
+                          </div>
+                          <div className="rounded-xl bg-black/25 border border-white/10 p-3">
+                            <p className="text-[10px] uppercase text-white/30 font-bold">Remaining Uses</p>
+                            <p className="mt-1 text-lg font-black text-white">{coupon.usage_type === "unlimited" ? "Unlimited" : coupon.remaining_uses}</p>
+                          </div>
+                          <div className="rounded-xl bg-black/25 border border-white/10 p-3">
+                            <p className="text-[10px] uppercase text-white/30 font-bold">Revenue Generated</p>
+                            <p className="mt-1 text-lg font-black text-yellow-400">{formatAmount(coupon.revenue_generated)}</p>
+                          </div>
+                          <div className="rounded-xl bg-black/25 border border-white/10 p-3">
+                            <p className="text-[10px] uppercase text-white/30 font-bold">Discount Given</p>
+                            <p className="mt-1 text-lg font-black text-green-300">{formatAmount(coupon.total_discount_given)}</p>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {activeTab === "settings" && (
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+                  <div className="lg:col-span-1">
+                    <div className="premium-card bg-white/5 border border-white/10 rounded-2xl p-6 sticky top-24">
+                      <div className="flex items-center gap-2 mb-6">
+                        <CreditCard className="w-5 h-5 text-yellow-400" />
+                        <h3 className="text-xl font-bold text-white">Settings</h3>
+                      </div>
+
+                      <div className="space-y-4">
+                        <section className="rounded-xl border border-white/10 bg-black/20 p-4">
+                          <h4 className="font-semibold text-white">Business Contact Information</h4>
+                          <p className="mt-1 text-sm text-white/45">This number is shown in the website footer and on the Contact page.</p>
+                          <label className="mt-4 block">
+                            <span className="text-[10px] uppercase text-white/40 font-bold ml-1">Business Contact Number</span>
+                            <input
+                              value={paymentSettings.footer_contact_number}
+                              onChange={(event) => setPaymentSettings((current) => ({ ...current, footer_contact_number: event.target.value }))}
+                              inputMode="numeric"
+                              maxLength={10}
+                              placeholder="9966030017"
+                              className="mt-1 w-full p-3 bg-black/40 border border-white/10 rounded-xl text-white outline-none focus:border-yellow-400/50"
+                            />
+                          </label>
+                        </section>
+                        <label className="block">
+                          <span className="text-[10px] uppercase text-white/40 font-bold ml-1">UPI ID / VPA</span>
+                          <input
+                            value={paymentSettings.upi_id}
+                            onChange={(event) => setPaymentSettings((current) => ({ ...current, upi_id: event.target.value }))}
+                            placeholder="name@bank"
+                            className="mt-1 w-full p-3 bg-black/40 border border-white/10 rounded-xl text-white outline-none focus:border-yellow-400/50"
+                          />
+                        </label>
+
+                        <button
+                          onClick={savePaymentSettings}
+                          disabled={paymentSettingsSaving || paymentSettingsLoading}
+                          className="w-full py-3 bg-yellow-400 text-black font-bold rounded-xl hover:bg-yellow-300 transition disabled:opacity-60"
+                        >
+                          {paymentSettingsSaving ? "Saving..." : "Save Settings"}
+                        </button>
+                        {paymentSettingsStatus && <p className={`rounded-lg border px-3 py-2 text-sm ${paymentSettingsStatus.type === "success" ? "border-green-400/35 bg-green-400/10 text-green-300" : "border-red-400/35 bg-red-400/10 text-red-300"}`}>{paymentSettingsStatus.message}</p>}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="lg:col-span-2">
+                    <div className="premium-card bg-white/5 border border-white/10 rounded-2xl p-6">
+                      <p className="text-xs font-bold uppercase tracking-widest text-white/35">Current active UPI</p>
+                      <p className="mt-3 break-all text-2xl font-black text-yellow-400">
+                        {paymentSettingsLoading ? "Loading..." : paymentSettings.upi_id || "Not configured"}
+                      </p>
+                      <p className="mt-3 text-sm text-white/45">
+                        New checkout sessions use this UPI ID for the displayed payment address, QR code, and UPI payment link.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )}
+              {activeTab === "faster-delivery" && (
+                <div className="space-y-5">
+                  <div className="flex gap-2 rounded-xl border border-white/10 bg-white/5 p-1"><button type="button" onClick={() => setPriorityTab("pricing")} className={`rounded-lg px-4 py-2 text-sm font-semibold ${priorityTab === "pricing" ? "bg-yellow-400 text-black" : "text-white/60"}`}>Delivery Pricing</button><button type="button" onClick={() => setPriorityTab("orders")} className={`rounded-lg px-4 py-2 text-sm font-semibold ${priorityTab === "orders" ? "bg-yellow-400 text-black" : "text-white/60"}`}>Priority Delivery Orders ({priorityOrders.length})</button></div>
+                  {deliveryConfigLoading && <div className="h-40 animate-pulse rounded-2xl border border-white/10 bg-white/5" />}
+                  {!deliveryConfigLoading && priorityTab === "pricing" && deliveryConfig && <div className="grid gap-4 lg:grid-cols-3">{[["standard", "Standard Delivery"], ["faster", "Faster Delivery"], ["fastest", "Fastest Delivery"]].map(([speed, title]) => <div key={speed} className="premium-card rounded-2xl border border-white/10 bg-white/5 p-5"><h3 className="font-bold text-white">{title}</h3><label className="mt-4 block text-xs text-white/55">Price per book<input type="number" min="0" disabled={speed === "standard"} value={deliveryConfig[speed].price} onChange={(event) => setDeliveryConfig((current) => ({ ...current, [speed]: { ...current[speed], price: event.target.value } }))} className="mt-1 w-full rounded-lg border border-white/10 bg-black/30 p-3 text-white disabled:opacity-50" /></label><label className="mt-3 block text-xs text-white/55">Estimated delivery<input value={deliveryConfig[speed].estimated} onChange={(event) => setDeliveryConfig((current) => ({ ...current, [speed]: { ...current[speed], estimated: event.target.value } }))} className="mt-1 w-full rounded-lg border border-white/10 bg-black/30 p-3 text-white" /></label>{speed !== "standard" && <label className="mt-3 flex items-center gap-2 text-sm text-white/70"><input type="checkbox" checked={deliveryConfig[speed].enabled} onChange={(event) => setDeliveryConfig((current) => ({ ...current, [speed]: { ...current[speed], enabled: event.target.checked } }))} />Enabled</label>}</div>)}</div>}
+                  {!deliveryConfigLoading && priorityTab === "pricing" && deliveryConfig && <button type="button" onClick={saveDeliveryConfig} disabled={deliveryConfigSaving} className="rounded-xl bg-yellow-400 px-5 py-3 font-bold text-black disabled:opacity-60">{deliveryConfigSaving ? "Saving..." : "Save Changes"}</button>}
+                  {!deliveryConfigLoading && priorityTab === "orders" && <><div className="flex flex-wrap gap-3"><select value={prioritySpeedFilter} onChange={(event) => setPrioritySpeedFilter(event.target.value)} className="rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white"><option value="all">All delivery speeds</option><option value="faster">Faster</option><option value="fastest">Fastest</option></select><select value={priorityStatusFilter} onChange={(event) => setPriorityStatusFilter(event.target.value)} className="rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white"><option value="all">All fulfilment stages</option><option value="pending">Pending</option><option value="processing">Processing</option><option value="ready_for_dispatch">Ready for dispatch</option><option value="dispatched">Dispatched</option><option value="delivered">Delivered</option></select></div><div className="overflow-x-auto rounded-2xl border border-white/10">{filteredPriorityOrders.length === 0 ? <p className="p-10 text-center text-white/45">No paid priority delivery orders match these filters.</p> : <table className="w-full min-w-[840px] text-left text-sm"><thead className="bg-white/5 text-xs text-white/45"><tr><th className="p-3">Order</th><th className="p-3">Customer</th><th className="p-3">Payment</th><th className="p-3">Priority books</th><th className="p-3">Extra charge</th><th className="p-3">Fulfilment</th></tr></thead><tbody>{filteredPriorityOrders.map((order) => <tr key={order.id} className="border-t border-white/10"><td className="p-3 font-semibold text-white">BP{order.id}</td><td className="p-3 text-white/70">{order.user_name}<br /><span className="text-xs text-white/40">{order.contact_number}</span></td><td className="p-3 text-white/70">{order.payment_status}</td><td className="p-3 text-yellow-300">{order.priority_book_count} • {order.priority_speeds.join(", ")}</td><td className="p-3 text-yellow-300">₹{Math.round(order.delivery_upgrade_total || 0)}</td><td className="p-3"><select value={order.priority_fulfilment_status || "pending"} disabled={priorityActionLoading === String(order.id)} onChange={(event) => updatePriorityStatus(order, event.target.value)} className="rounded-lg border border-white/10 bg-black/30 px-2 py-1.5 text-xs text-white disabled:opacity-60"><option value="pending">Pending</option><option value="processing">Processing</option><option value="ready_for_dispatch">Ready for dispatch</option><option value="dispatched">Dispatched</option><option value="delivered">Delivered</option></select></td></tr>)}</tbody></table>}</div></>}
+                </div>
+              )}
+              {activeTab === "prices" && (
+                <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-8">
+                  <div className="premium-card bg-white/5 border border-white/10 rounded-2xl p-6">
+                    <div className="mb-6 flex items-center gap-2">
+                      <Hash className="w-5 h-5 text-yellow-400" />
+                      <h3 className="text-xl font-bold text-white">Prices</h3>
+                    </div>
+                    <p className="text-xs font-bold uppercase tracking-widest text-white/35">Customer Selling Price</p>
+                    <div className="mt-5 space-y-4">
+                      {[
+                        ["customer_single_rate", "Cost per page single side"],
+                        ["customer_double_rate", "Cost per page double side"],
+                        ["customer_additional_charge", "Additional charge"],
+                      ].map(([field, label]) => (
+                        <label key={field} className="block">
+                          <span className="text-[10px] uppercase text-white/40 font-bold ml-1">{label}</span>
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            value={pdfPricing[field]}
+                            onChange={(event) => updatePdfPricingField(field, event.target.value)}
+                            disabled={pdfPricingLoading}
+                            className="mt-1 w-full p-3 bg-black/40 border border-white/10 rounded-xl text-white outline-none focus:border-yellow-400/50"
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="premium-card bg-white/5 border border-white/10 rounded-2xl p-6">
+                    <div className="mb-6 flex items-center gap-2">
+                      <Printer className="w-5 h-5 text-white/45" />
+                      <h3 className="text-xl font-bold text-white">Vendor Cost</h3>
+                    </div>
+                    <p className="text-xs font-bold uppercase tracking-widest text-white/35">Actual Vendor Cost</p>
+                    <div className="mt-5 space-y-4">
+                      {[
+                        ["vendor_single_rate", "Cost per page single side"],
+                        ["vendor_double_rate", "Cost per page double side"],
+                        ["vendor_additional_charge", "Additional charge"],
+                      ].map(([field, label]) => (
+                        <label key={field} className="block">
+                          <span className="text-[10px] uppercase text-white/40 font-bold ml-1">{label}</span>
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            value={pdfPricing[field]}
+                            onChange={(event) => updatePdfPricingField(field, event.target.value)}
+                            disabled={pdfPricingLoading}
+                            placeholder="Optional"
+                            className="mt-1 w-full p-3 bg-black/40 border border-white/10 rounded-xl text-white outline-none focus:border-yellow-400/50"
+                          />
+                        </label>
+                      ))}
+                    </div>
+                    <button
+                      onClick={savePdfPricing}
+                      disabled={pdfPricingSaving || pdfPricingLoading}
+                      className="mt-6 w-full py-3 bg-yellow-400 text-black font-bold rounded-xl hover:bg-yellow-300 transition disabled:opacity-60"
+                    >
+                      {pdfPricingSaving ? "Updating..." : "Update Prices"}
+                    </button>
+                  </div>
+                </div>
+              )}
               {activeTab === "delivery" && (
                 <DeliveryQueue
                   orders={readyForDelivery}
@@ -732,6 +1359,30 @@ function Admin({ defaultSection = "verification" }) {
                   getLoadingKey={(order) => `order-${order.id}-delivered`}
                   onMarkDelivered={(order) => updateOrderStatus(order.id, "delivered")}
                 />
+              )}
+              {activeTab === "feedback" && (
+                <div className="space-y-5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <h3 className="text-xl font-bold text-white">Customer Feedback</h3>
+                      <p className="mt-1 text-sm text-white/45">Ratings and comments submitted by customers after delivery.</p>
+                    </div>
+                    <button type="button" onClick={() => fetchFeedback(true)} disabled={feedbackLoading} className="rounded-lg border border-white/15 px-3 py-2 text-sm text-white/75 transition hover:border-yellow-400/50 hover:text-white disabled:opacity-50">
+                      {feedbackLoading ? "Refreshing..." : "Refresh"}
+                    </button>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <div className="premium-card rounded-xl border border-white/10 bg-white/5 p-4"><p className="text-xs text-white/45">Average rating</p><p className="mt-1 text-2xl font-black text-yellow-400">{feedbackSummary.average} / 5</p></div>
+                    <div className="premium-card rounded-xl border border-white/10 bg-white/5 p-4"><p className="text-xs text-white/45">Total feedback</p><p className="mt-1 text-2xl font-black text-white">{feedbackSummary.total}</p></div>
+                    <div className="premium-card rounded-xl border border-white/10 bg-white/5 p-4"><p className="text-xs text-white/45">Five-star ratings</p><p className="mt-1 text-2xl font-black text-white">{feedbackSummary.distribution?.["5"] || 0}</p></div>
+                  </div>
+                  <div className="overflow-x-auto rounded-xl border border-white/10">
+                    {feedbackLoading && <p className="p-8 text-center text-white/45">Loading feedback...</p>}
+                    {!feedbackLoading && feedbackError && <div className="p-8 text-center"><p className="text-sm text-red-300">{feedbackError}</p><button type="button" onClick={() => fetchFeedback(true)} className="mt-3 text-sm font-semibold text-yellow-400">Try again</button></div>}
+                    {!feedbackLoading && !feedbackError && feedback.length > 0 && <table className="w-full min-w-[820px] text-left text-sm"><thead className="bg-white/5 text-xs text-white/45"><tr><th className="p-3">Order</th><th className="p-3">Customer</th><th className="p-3">Rating</th><th className="p-3">Category</th><th className="p-3">Comment</th><th className="p-3">Date</th><th className="p-3">Status</th></tr></thead><tbody>{feedback.map((item) => <tr key={item.id} className="border-t border-white/10"><td className="p-3 text-white">{item.order_ref}</td><td className="p-3 text-white/70">{item.username || "—"}</td><td className="p-3 text-yellow-400">{"★".repeat(item.rating)}{"☆".repeat(5 - item.rating)}</td><td className="p-3 text-white/70">{item.category || "—"}</td><td className="max-w-xs p-3 text-white/70">{item.comment || "—"}</td><td className="p-3 text-white/50">{formatDate(item.created_at)}</td><td className="p-3 text-white/70">{item.status}</td></tr>)}</tbody></table>}
+                    {!feedbackLoading && !feedbackError && feedbackLoaded && feedback.length === 0 && <p className="p-8 text-center text-white/45">No feedback submitted yet.</p>}
+                  </div>
+                </div>
               )}
               {activeTab === "history" && (
                 <div className="grid gap-3">
@@ -873,7 +1524,7 @@ function Admin({ defaultSection = "verification" }) {
                         <input 
                           value={bannerForm.link}
                           onChange={e => setBannerForm(prev => ({ ...prev, link: e.target.value }))}
-                          placeholder="Redirect Link (Optional)"
+                          placeholder="Redirect Link (Optional) - e.g. /refer-and-earn"
                           className="w-full p-3 bg-black/40 border border-white/10 rounded-xl text-white outline-none focus:border-yellow-400/50"
                         />
                         <div className="flex gap-4">
@@ -1073,6 +1724,20 @@ function BatchDetailModal({ batchId, onClose }) {
             </div>
           ) : (
             <div className="space-y-8">
+              <section className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                <div className="rounded-2xl border border-white/10 bg-white/5 p-4">
+                  <p className="text-[10px] font-bold uppercase text-white/35">Customer Revenue</p>
+                  <p className="mt-1 text-xl font-black text-yellow-400">{formatAmount(data?.total_revenue)}</p>
+                </div>
+                <div className="rounded-2xl border border-white/10 bg-white/5 p-4">
+                  <p className="text-[10px] font-bold uppercase text-white/35">Vendor Cost</p>
+                  <p className="mt-1 text-xl font-black text-white">{data?.total_vendor_cost == null ? "Not set" : formatAmount(data.total_vendor_cost)}</p>
+                </div>
+                <div className="rounded-2xl border border-white/10 bg-white/5 p-4">
+                  <p className="text-[10px] font-bold uppercase text-white/35">Profit</p>
+                  <p className="mt-1 text-xl font-black text-green-300">{data?.total_profit == null ? "Not set" : formatAmount(data.total_profit)}</p>
+                </div>
+              </section>
               {/* Section 1: Standard Books */}
               <section>
                 <div className="flex items-center gap-2 mb-4">
@@ -1085,6 +1750,9 @@ function BatchDetailModal({ batchId, onClose }) {
                       <div>
                         <p className="font-bold text-white">{item.item_name}</p>
                         <p className="text-[10px] text-white/40">{item.mode} | {item.print_type}</p>
+                        <p className="mt-1 text-[10px] text-green-300">
+                          Customer {formatAmount(item.customer_revenue)} • Vendor {item.vendor_cost == null ? "Not set" : formatAmount(item.vendor_cost)} • Profit {item.profit == null ? "Not set" : formatAmount(item.profit)}
+                        </p>
                       </div>
                       <div className="text-2xl font-black text-yellow-400">x{item.total_quantity}</div>
                     </div>
@@ -1108,6 +1776,9 @@ function BatchDetailModal({ batchId, onClose }) {
                         <div>
                           <p className="font-bold text-white">{item.item_name}</p>
                           <p className="text-[10px] text-white/40">{item.user_name} • {item.total_pages} Pages • {item.mode}</p>
+                          <p className="mt-1 text-[10px] text-green-300">
+                            Customer {formatAmount(item.customer_revenue)} • Vendor {item.vendor_cost == null ? "Not set" : formatAmount(item.vendor_cost)} • Profit {item.profit == null ? "Not set" : formatAmount(item.profit)}
+                          </p>
                         </div>
                       </div>
                       <div className="flex items-center gap-4">
@@ -1161,5 +1832,3 @@ function BatchDetailModal({ batchId, onClose }) {
 }
 
 export default Admin
-
-

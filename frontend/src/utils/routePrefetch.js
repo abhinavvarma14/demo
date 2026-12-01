@@ -12,7 +12,9 @@ export const routeLoaders = {
   "/login": () => import("../pages/Login"),
   "/admin": () => import("../pages/Admin"),
   "/orders": () => import("../pages/Orders"),
-  "/delivery": () => import("../pages/Delivery"),
+  "/refer": () => import("../pages/ReferralLanding"),
+  "/refer-and-earn": () => import("../pages/ReferAndEarn"),
+  "/profile/referrals": () => import("../pages/MyReferrals"),
 }
 
 const prefetchedRoutes = new Set()

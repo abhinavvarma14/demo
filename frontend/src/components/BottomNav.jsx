@@ -86,6 +86,7 @@ function BottomNav() {
               onMouseEnter={() => prefetchRoute(item.prefetch)}
               onFocus={() => prefetchRoute(item.prefetch)}
               onTouchStart={() => prefetchRoute(item.prefetch)}
+              data-cart-nav-target={item.label === "Cart" ? "true" : undefined}
               className={`relative flex flex-col items-center gap-0.5 rounded-full px-3 py-1 text-[10px] transition ${
                 item.active ? "border border-yellow-400/35 bg-yellow-400/10 text-yellow-400" : "text-gray-400"
               }`}

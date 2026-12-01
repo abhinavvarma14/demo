@@ -1,15 +1,17 @@
-import { memo, useEffect, useMemo, useState } from "react"
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { motion, AnimatePresence } from "framer-motion"
 import { createPortal } from "react-dom"
 import { useNavigate } from "react-router-dom"
 import API from "../api/api"
 import toast from "react-hot-toast"
+import { Eye, X } from "lucide-react"
 import { isLoggedIn } from "../utils/auth"
 import { getApiErrorMessage } from "../utils/apiError"
 import ModeToggle from "./ModeToggle"
 import PrintTypeToggle from "./PrintTypeToggle"
 import CartButton from "./CartButton"
 import QuantityControl from "./QuantityControl"
+import { playCartFlyAnimation } from "../utils/cartFlyAnimation"
 
 function BookCard({ book }) {
   const normalizeModeValue = (value) => (typeof value === "string" ? value.trim() : "")
@@ -19,6 +21,17 @@ function BookCard({ book }) {
   const [hasAdded, setHasAdded] = useState(false)
   const [pulseKey, setPulseKey] = useState(0)
   const [showDetailsModal, setShowDetailsModal] = useState(false)
+  const [showPreviewModal, setShowPreviewModal] = useState(false)
+  const [previewInitialLoading, setPreviewInitialLoading] = useState(false)
+  const [previewLoadingMore, setPreviewLoadingMore] = useState(false)
+  const [previewFailed, setPreviewFailed] = useState(false)
+  const [previewPages, setPreviewPages] = useState([])
+  const [previewEnded, setPreviewEnded] = useState(false)
+  const [previewHasMoreBookPages, setPreviewHasMoreBookPages] = useState(false)
+  const previewRequestsRef = useRef(new Map())
+  const previewLoadingPagesRef = useRef(new Set())
+  const previewScrollRef = useRef(null)
+  const previewSentinelRef = useRef(null)
   const [leaveFromDate, setLeaveFromDate] = useState("")
   const [leaveToDate, setLeaveToDate] = useState("")
   const [requestReason, setRequestReason] = useState("")
@@ -35,6 +48,7 @@ function BookCard({ book }) {
   const hasSideSelector = printTypeOptions.some(Boolean)
   const isSimpleBook = !hasModeSelector && !hasSideSelector
   const requiresDetails = !!book?.requires_details
+  const hasPdfPreview = Boolean(book?.has_pdf_preview)
   const [selectedMode, setSelectedMode] = useState(normalizeModeValue(options[0]?.mode))
   const [selectedPrintType, setSelectedPrintType] = useState(options[0]?.print_type || "")
 
@@ -73,15 +87,154 @@ function BookCard({ book }) {
   }, [availableOptions, selectedPrintType])
 
   useEffect(() => {
-    if (!showDetailsModal) return
+    if (!showDetailsModal && !showPreviewModal) return
     const previousOverflow = document.body.style.overflow
     document.body.style.overflow = "hidden"
     return () => {
       document.body.style.overflow = previousOverflow
     }
-  }, [showDetailsModal])
+  }, [showDetailsModal, showPreviewModal])
 
-  const addToCart = async () => {
+  const clearPreviewResources = useCallback(() => {
+    for (const controller of previewRequestsRef.current.values()) {
+      controller.abort()
+    }
+    previewRequestsRef.current.clear()
+    previewLoadingPagesRef.current.clear()
+
+  }, [])
+
+  useEffect(() => clearPreviewResources, [clearPreviewResources])
+
+  const loadPreviewPage = useCallback(async (pageNumber, isFirstPage = false) => {
+    if (!book?.id || previewLoadingPagesRef.current.has(pageNumber)) {
+      return
+    }
+
+    const controller = new AbortController()
+    previewLoadingPagesRef.current.add(pageNumber)
+    previewRequestsRef.current.set(pageNumber, controller)
+    if (isFirstPage) {
+      setPreviewInitialLoading(true)
+    } else {
+      setPreviewLoadingMore(true)
+    }
+
+    try {
+      const response = await API.get(`/books/${book.id}/preview-page`, {
+        params: { page: pageNumber },
+        signal: controller.signal,
+      })
+      const previewUrl = response.data?.preview_url
+      if (typeof previewUrl !== "string" || !previewUrl.startsWith("https://")) {
+        throw new Error("Preview response is missing an image URL")
+      }
+      if (controller.signal.aborted) return
+
+      setPreviewPages((currentPages) =>
+        currentPages.some((previewPage) => previewPage.number === pageNumber)
+          ? currentPages
+          : [...currentPages, { number: pageNumber, url: previewUrl }]
+      )
+      if (response.data?.is_last_preview_page) {
+        setPreviewHasMoreBookPages(Boolean(response.data?.has_more_book_pages))
+        setPreviewEnded(true)
+      }
+    } catch (error) {
+      if (controller.signal.aborted || error?.code === "ERR_CANCELED") return
+      if (!isFirstPage && error?.response?.status === 404) {
+        setPreviewEnded(true)
+        return
+      }
+      console.error("Book preview page failed", error)
+      setPreviewFailed(true)
+    } finally {
+      previewLoadingPagesRef.current.delete(pageNumber)
+      previewRequestsRef.current.delete(pageNumber)
+      if (!controller.signal.aborted) {
+        if (isFirstPage) {
+          setPreviewInitialLoading(false)
+        } else {
+          setPreviewLoadingMore(false)
+        }
+      }
+    }
+  }, [book?.id])
+
+  const openPreview = useCallback(() => {
+    if (!hasPdfPreview) {
+      toast.error("Preview unavailable. Please try again later.")
+      return
+    }
+
+    clearPreviewResources()
+    setPreviewPages([])
+    setPreviewEnded(false)
+    setPreviewHasMoreBookPages(false)
+    setPreviewFailed(false)
+    setPreviewLoadingMore(false)
+    setShowPreviewModal(true)
+    void loadPreviewPage(1, true)
+  }, [clearPreviewResources, hasPdfPreview, loadPreviewPage])
+
+  const closePreview = useCallback(() => {
+    clearPreviewResources()
+    setShowPreviewModal(false)
+    setPreviewPages([])
+    setPreviewInitialLoading(false)
+    setPreviewLoadingMore(false)
+    setPreviewFailed(false)
+    setPreviewEnded(false)
+    setPreviewHasMoreBookPages(false)
+  }, [clearPreviewResources])
+
+  useEffect(() => {
+    if (
+      !showPreviewModal ||
+      previewInitialLoading ||
+      previewFailed ||
+      previewEnded ||
+      previewPages.length === 0 ||
+      previewPages.length >= 5 ||
+      !previewSentinelRef.current
+    ) {
+      return undefined
+    }
+
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          void loadPreviewPage(previewPages.length + 1)
+        }
+      },
+      { root: previewScrollRef.current, rootMargin: "420px 0px" }
+    )
+    observer.observe(previewSentinelRef.current)
+    return () => observer.disconnect()
+  }, [loadPreviewPage, previewEnded, previewFailed, previewInitialLoading, previewPages.length, showPreviewModal])
+
+  useEffect(() => {
+    if (
+      !showPreviewModal ||
+      previewInitialLoading ||
+      previewLoadingMore ||
+      previewFailed ||
+      previewEnded ||
+      previewPages.length === 0 ||
+      previewPages.length !== 1
+    ) {
+      return undefined
+    }
+
+    // Warm the next small WebP only after the current page has arrived.
+    const timer = window.setTimeout(() => {
+      void loadPreviewPage(previewPages.length + 1)
+    }, 120)
+    return () => window.clearTimeout(timer)
+  }, [loadPreviewPage, previewEnded, previewFailed, previewInitialLoading, previewLoadingMore, previewPages.length, showPreviewModal])
+
+  const addToCart = async (event) => {
+    const sourceButton = event?.currentTarget
     if (!selectedOption) {
       toast.error("Pricing unavailable for this book")
       return
@@ -125,6 +278,7 @@ function BookCard({ book }) {
         leave_to_date: requiresDetails ? leaveToDate : undefined,
         request_reason: requiresDetails ? requestReason.trim() : undefined,
       })
+      playCartFlyAnimation(sourceButton)
       setHasAdded(true)
       setPulseKey((current) => current + 1)
       setShowDetailsModal(false)
@@ -154,13 +308,30 @@ function BookCard({ book }) {
       )}
 
       <div className="relative">
-        <div className="absolute right-0 top-0 rounded-full bg-black px-2 py-1 text-[10px] font-semibold text-yellow-400">
-          {book.year || "N/A"}
+        <div className="absolute right-0 top-0 flex items-center gap-1 sm:gap-2">
+          <div className="rounded-lg border border-yellow-400/35 bg-black px-1.5 py-1 text-[10px] font-semibold text-yellow-400 sm:px-2">
+            {book.year || "N/A"}
+          </div>
         </div>
 
-        <div className="flex items-start justify-between gap-3 pr-12">
+        <button
+          type="button"
+          onClick={openPreview}
+          disabled={!hasPdfPreview || previewInitialLoading}
+          aria-label={`Preview ${book.name}`}
+          title={hasPdfPreview ? "Preview PDF" : "Preview unavailable"}
+          className={`absolute right-0 top-9 flex h-8 w-8 items-center justify-center rounded-full border border-yellow-400/50 bg-black text-yellow-400 transition sm:top-10 sm:w-10 ${
+            hasPdfPreview
+              ? "hover:bg-yellow-400 hover:text-black"
+              : "cursor-not-allowed opacity-55"
+          }`}
+        >
+          <Eye className="h-4 w-4" />
+        </button>
+
+        <div className="flex items-start justify-between gap-3 pr-20 sm:pr-24">
           <div>
-            <h2 className="text-base font-semibold text-white sm:text-lg leading-tight">
+            <h2 className="truncate text-[15px] font-semibold leading-tight text-white sm:text-lg">
               {book.name}
             </h2>
           </div>
@@ -176,7 +347,7 @@ function BookCard({ book }) {
             </p>
             {!isSimpleBook && (
               <p className="mt-1 text-[11px] text-white/45">
-                {book.pages ? `${book.pages} pages` : "Campus print edition"}
+                Campus print edition
               </p>
             )}
           </div>
@@ -251,6 +422,103 @@ function BookCard({ book }) {
       </div>
       {createPortal(
         <AnimatePresence>
+          {showPreviewModal && (
+            <motion.div
+              className="fixed inset-0 z-[110] flex items-end justify-center bg-black/80 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2 }}
+            >
+              <motion.div
+                className="flex h-[96vh] w-full flex-col overflow-hidden rounded-t-2xl border border-white/10 bg-[#101010] shadow-[0_24px_70px_rgba(0,0,0,0.4)] sm:h-[88vh] sm:max-w-5xl sm:rounded-2xl"
+                initial={{ opacity: 0, scale: 0.97, y: 12 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.97, y: 12 }}
+                transition={{ duration: 0.22, ease: "easeOut" }}
+              >
+                <div className="flex items-center justify-between gap-3 border-b border-white/10 bg-white/[0.03] px-4 py-3">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-bold text-white">{book.name}</p>
+                    <p className="text-xs text-white/40">PDF Preview</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={closePreview}
+                    aria-label="Close preview"
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-white/70 transition hover:bg-white/10 hover:text-white"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div
+                  ref={previewScrollRef}
+                  className="relative min-h-0 flex-1 overflow-y-auto bg-black"
+                  onContextMenu={(event) => event.preventDefault()}
+                >
+                  {previewFailed ? (
+                    <div className="flex h-full flex-col items-center justify-center px-6 text-center">
+                      <p className="text-lg font-bold text-white">Unable to preview this PDF.</p>
+                      <p className="mt-2 text-sm text-white/45">Please try again.</p>
+                      <button
+                        type="button"
+                        onClick={openPreview}
+                        className="mt-5 rounded-lg bg-yellow-400 px-4 py-2 text-sm font-bold text-black transition hover:bg-yellow-300"
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="mx-auto w-full max-w-4xl p-3 sm:p-5">
+                      {previewInitialLoading && previewPages.length === 0 && (
+                        <div className="aspect-[0.707/1] w-full animate-pulse rounded-lg bg-white/[0.07]" />
+                      )}
+                      {previewPages.map((previewPage) => (
+                        <figure key={previewPage.number} className="mb-4 overflow-hidden rounded-lg bg-white/[0.03] sm:mb-5">
+                          <img
+                            src={previewPage.url}
+                            alt={`Preview page ${previewPage.number}`}
+                            loading={previewPage.number === 1 ? "eager" : "lazy"}
+                            draggable={false}
+                            className="block h-auto w-full select-none"
+                            onDragStart={(event) => event.preventDefault()}
+                            onError={() => {
+                              console.error("Book preview image could not be decoded", previewPage.number)
+                              setPreviewInitialLoading(false)
+                              setPreviewLoadingMore(false)
+                              setPreviewFailed(true)
+                            }}
+                          />
+                        </figure>
+                      ))}
+                      {previewLoadingMore && (
+                        <div className="aspect-[0.707/1] w-full animate-pulse rounded-lg bg-white/[0.07]" />
+                      )}
+                      <div ref={previewSentinelRef} className="min-h-px" />
+                      {previewEnded && (
+                        <div className="border-t border-white/10 py-7 text-center">
+                          <p className="text-sm font-semibold text-white/75">Preview ends here</p>
+                          {previewHasMoreBookPages ? (
+                            <p className="mx-auto mt-2 max-w-sm text-sm leading-6 text-white/45">
+                              This is only a preview of the book. The complete book contains all pages. Purchase to get the full printed copy.
+                            </p>
+                          ) : (
+                            <p className="mt-2 text-sm text-white/45">You have reached the end of this book.</p>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>,
+        document.body
+      )}
+      {createPortal(
+        <AnimatePresence>
           {showDetailsModal && (
             <motion.div
               className="fixed inset-0 z-[100] flex items-end justify-center bg-black/70 p-3 backdrop-blur-sm sm:items-center"
@@ -314,7 +582,7 @@ function BookCard({ book }) {
 
                 <button
                   type="button"
-                  onClick={addToCart}
+                  onClick={(event) => addToCart(event)}
                   disabled={submitting}
                   className="rounded-xl bg-yellow-400 px-4 py-3 text-sm font-semibold text-black disabled:opacity-60"
                 >

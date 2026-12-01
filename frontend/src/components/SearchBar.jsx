@@ -1,6 +1,6 @@
 import { Search } from "lucide-react"
 
-function SearchBar({ value, onChange, placeholder = "Search books" }) {
+function SearchBar({ value, onChange, placeholder = "Search books", inputRef }) {
   return (
     <div className="relative">
       <div className={`admin-search flex items-center rounded-full border px-4 py-3 backdrop-blur-xl ${
@@ -8,6 +8,7 @@ function SearchBar({ value, onChange, placeholder = "Search books" }) {
       }`}>
         <Search size={18} className="text-gray-400" />
         <input
+          ref={inputRef}
           value={value}
           onChange={(event) => onChange(event.target.value)}
           placeholder={placeholder}

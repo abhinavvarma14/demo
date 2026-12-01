@@ -1,8 +1,8 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
-    { "source": "/robots.txt", "destination": "/robots.txt" },
-    { "source": "/sitemap.xml", "destination": "/sitemap.xml" },
+    { "source": "/sitemap.xml", "destination": "https://demo-production-902a.up.railway.app/seo/sitemap.xml" },
+    { "source": "/books/:bookId", "destination": "https://demo-production-902a.up.railway.app/seo/books/:bookId" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
 }

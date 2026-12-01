@@ -1,18 +1,22 @@
 import { useEffect, useState } from "react"
 import { AnimatePresence, motion } from "framer-motion"
 import { useNavigate } from "react-router-dom"
+import { ChevronRight, Gift, Star } from "lucide-react"
 import API from "../api/api"
 import toast from "react-hot-toast"
 import { clearAuth, getUsername, isLoggedIn } from "../utils/auth"
 import { getApiErrorMessage } from "../utils/apiError"
+import { formatRupees } from "../utils/referral"
+import { CopyButton, StatTile } from "./referral/ReferralParts"
+import OrderFeedback from "./OrderFeedback"
 
 function ProfilePage() {
   const navigate = useNavigate()
-  const [orders, setOrders] = useState([])
+  const [referral, setReferral] = useState(null)
   const [supportThreads, setSupportThreads] = useState([])
   const [username, setUsername] = useState(getUsername() || "")
   const [loading, setLoading] = useState(true)
-  const [activePanel, setActivePanel] = useState("orders")
+  const [activePanel, setActivePanel] = useState("refer")
   const [supportMessage, setSupportMessage] = useState("")
   const [supportReplies, setSupportReplies] = useState({})
   const [submittingSupport, setSubmittingSupport] = useState("")
@@ -26,14 +30,14 @@ function ProfilePage() {
       }
 
       try {
-        const [profileRes, ordersRes, supportRes] = await Promise.all([
+        const [profileRes, supportRes, referralRes] = await Promise.all([
           API.get("/me"),
-          API.get("/my-orders"),
           API.get("/support-threads"),
+          API.get("/referrals/me", { cache: false }).catch(() => null),
         ])
         setUsername(profileRes.data.username)
-        setOrders(ordersRes.data)
         setSupportThreads(supportRes.data)
+        setReferral(referralRes?.data || null)
       } catch (error) {
         console.log(error)
         toast.error(getApiErrorMessage(error))
@@ -109,7 +113,7 @@ function ProfilePage() {
           Hello, {username || "there"}
         </h1>
         <p className="mt-2 text-sm text-white/55">
-          Track your orders and chat with support from one place.
+          Refer friends, track your orders and chat with support from one place.
         </p>
 
         <div className="mt-5 grid gap-3">
@@ -118,14 +122,35 @@ function ProfilePage() {
             <p className="mt-2 text-lg font-medium text-white">{username}</p>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <button
-              onClick={() => setActivePanel("orders")}
+              onClick={() => setActivePanel("refer")}
               className={`rounded-2xl border p-4 text-left transition ${
-                activePanel === "orders"
+                activePanel === "refer"
                   ? "border-yellow-400 bg-yellow-400/10 text-yellow-400"
                   : "border-white/10 bg-black/20 text-white"
               }`}
+            >
+              <p className="text-sm font-semibold">Refer &amp; Earn</p>
+              <p className="mt-1 text-xs text-white/60">Invite and earn rewards</p>
+            </button>
+
+            <button
+              onClick={() => setActivePanel("feedback")}
+              className={`rounded-2xl border p-4 text-left transition ${
+                activePanel === "feedback"
+                  ? "border-yellow-400 bg-yellow-400/10 text-yellow-400"
+                  : "border-white/10 bg-black/20 text-white"
+              }`}
+            >
+              <Star className="h-4 w-4" aria-hidden="true" />
+              <p className="mt-2 text-sm font-semibold">Feedback</p>
+              <p className="mt-1 text-xs text-white/60">Help us improve</p>
+            </button>
+
+            <button
+              onClick={() => navigate("/orders")}
+              className="rounded-2xl border border-white/10 bg-black/20 p-4 text-left text-white transition hover:border-yellow-400/40"
             >
               <p className="text-sm font-semibold">Orders</p>
               <p className="mt-1 text-xs text-white/60">View status updates</p>
@@ -143,85 +168,66 @@ function ProfilePage() {
               <p className="mt-1 text-xs text-white/60">Share your issue here</p>
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => navigate("/profile/referrals")}
+            className="premium-card flex items-center justify-between rounded-2xl border border-white/10 bg-black/20 p-4 text-left text-white transition hover:border-yellow-400/40"
+          >
+            <span>
+              <span className="block text-sm font-semibold">My Referrals</span>
+              <span className="mt-1 block text-xs text-white/60">Invite friends, track rewards and your balance</span>
+            </span>
+            <ChevronRight className="h-4 w-4 shrink-0 text-white/50" aria-hidden="true" />
+          </button>
         </div>
       </div>
 
       <AnimatePresence mode="wait">
-        {activePanel === "orders" && (
+        {activePanel === "refer" && (
           <motion.div
-            key="orders-panel"
+            key="refer-panel"
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -8 }}
             className="mt-6 rounded-[28px] border border-white/10 bg-[#111111] p-5 shadow-[0_24px_60px_rgba(0,0,0,0.28)] backdrop-blur-xl"
           >
-            <div className="flex items-center justify-between gap-3">
-              <h2 className="text-xl font-semibold text-white">
-                Orders
-              </h2>
-              <span className="rounded-full border border-white/10 bg-black/20 px-3 py-1 text-xs font-semibold text-white/65">
-                {orders.length} total
+            <div className="flex items-center gap-3">
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-yellow-400/30 bg-yellow-400/10">
+                <Gift className="h-5 w-5 text-yellow-300" aria-hidden="true" />
               </span>
+              <h2 className="text-xl font-semibold text-white">Refer &amp; Earn</h2>
             </div>
 
-            {loading && (
-              <div className="mt-4 space-y-3">
-                {[1, 2].map((item) => (
-                  <div key={item} className="h-24 rounded-2xl bg-white/10 animate-pulse" />
-                ))}
-              </div>
+            {loading && <div className="mt-4 h-40 rounded-2xl bg-white/10 animate-pulse" />}
+
+            {!loading && !referral && (
+              <p className="mt-4 text-sm text-white/55">Referral details aren&apos;t available right now.</p>
             )}
 
-            {!loading && orders.length === 0 && (
-              <p className="mt-4 text-sm text-white/55">
-                No orders yet
-              </p>
+            {!loading && referral && (
+              <>
+                <div className="mt-4 grid grid-cols-2 gap-3">
+                  <StatTile label="Available balance" value={formatRupees(referral.wallet.available)} hint="Use it in your cart" highlight />
+                  <StatTile label="Pending rewards" value={formatRupees(referral.wallet.pending_rewards)} hint="Credited after approval" />
+                </div>
+                <div className="mt-3 flex items-center justify-between gap-3 rounded-2xl border border-yellow-400/25 bg-black/30 px-4 py-3">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-white/40">Referral code</p>
+                    <p className="mt-0.5 font-mono text-xl font-bold tracking-widest text-yellow-300">{referral.code}</p>
+                  </div>
+                  <CopyButton text={referral.link} label="Copy link" copiedLabel="Link copied" />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => navigate("/refer-and-earn")}
+                  className="mt-3 flex w-full items-center justify-between rounded-2xl border border-white/10 bg-black/20 p-4 text-left text-sm font-semibold text-white transition hover:border-yellow-400/40"
+                >
+                  Invite friends &amp; see how it works
+                  <ChevronRight className="h-4 w-4 shrink-0 text-white/50" aria-hidden="true" />
+                </button>
+              </>
             )}
-
-            {!loading && orders.map((order) => (
-              <motion.div
-                key={order.id}
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="mt-4 rounded-2xl border border-white/10 bg-black/20 p-4"
-              >
-                <div className="flex items-center justify-between gap-3">
-                  <p className="text-sm font-semibold text-white">
-                    Order #{order.id}
-                  </p>
-                  <span className="text-sm font-medium text-yellow-400">
-                    ₹{order.total_amount}
-                  </span>
-                </div>
-
-                <p className="mt-2 text-sm text-white/60">
-                  Status: <span className="capitalize">{order.status}</span>
-                </p>
-
-                <div className="mt-3 flex flex-wrap gap-2">
-                  {["pending_verification", "approved", "printing", "delivered"].map((status) => (
-                    <span
-                      key={status}
-                      className={`rounded-full px-3 py-1 text-xs font-semibold ${
-                        order.status === status
-                          ? "bg-yellow-400 text-black"
-                          : "bg-white/10 text-white/45"
-                      }`}
-                    >
-                      {status}
-                    </span>
-                  ))}
-                </div>
-
-                <div className="mt-3 space-y-2">
-                  {(order.items || []).map((item) => (
-                    <p key={item.id} className="text-sm text-white/55">
-                      {item.item_name || "Unnamed item"} • Qty {item.quantity}
-                    </p>
-                  ))}
-                </div>
-              </motion.div>
-            ))}
           </motion.div>
         )}
 
@@ -318,6 +324,18 @@ function ProfilePage() {
                 </div>
               </div>
             ))}
+          </motion.div>
+        )}
+
+        {activePanel === "feedback" && (
+          <motion.div
+            key="feedback-panel"
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            className="mt-6 rounded-[28px] border border-white/10 bg-[#111111] p-5 shadow-[0_24px_60px_rgba(0,0,0,0.28)] backdrop-blur-xl"
+          >
+            <OrderFeedback />
           </motion.div>
         )}
       </AnimatePresence>

@@ -1,4 +1,7 @@
+import { usePublicContactNumber } from "../utils/contactSettings"
+
 function Contact() {
+  const phoneNumber = usePublicContactNumber()
   return (
     <div className="pt-24 px-4 pb-32">
       <h1 className="text-2xl font-bold text-yellow-400 mb-4">
@@ -21,8 +24,8 @@ function Contact() {
           </p>
           <p>
             <span className="font-semibold text-white">Phone:</span>{" "}
-            <a className="hover:text-yellow-400 transition" href="tel:9966030017">
-              9966030017
+            <a className="hover:text-yellow-400 transition" href={`tel:${phoneNumber}`}>
+              {phoneNumber}
             </a>
           </p>
         </div>

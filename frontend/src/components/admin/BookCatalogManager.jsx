@@ -1,9 +1,15 @@
 import { memo, useMemo, useState } from "react"
-import { BookOpen, Pencil, Plus, RefreshCw, Trash2, X } from "lucide-react"
+import { BookOpen, FileText, Pencil, Plus, RefreshCw, Trash2, X } from "lucide-react"
+import * as pdfjsLib from "pdfjs-dist"
 import API from "../../api/api"
 import toast from "react-hot-toast"
 import LoadingButton from "../LoadingButton"
 import { getApiErrorMessage } from "../../utils/apiError"
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
+  "pdfjs-dist/build/pdf.worker.min.mjs",
+  import.meta.url
+).toString()
 
 const createOption = () => ({
   draftId: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
@@ -19,14 +25,51 @@ const createBookForm = () => ({
   is_active: true,
   is_pinned: false,
   requires_details: false,
-  options: [createOption()],
+  pdfFile: null,
+  options: [],
 })
+
+const formatSuggestedPrice = (value) => String(Number(Number(value || 0).toFixed(2)))
+
+const calculateSuggestedOptions = (pageCount, pricing) => {
+  const pages = Number(pageCount || 0)
+  if (pages <= 0) return []
+
+  const customerSingleRate = Number(pricing.customer_single_rate || 0)
+  const customerDoubleRate = Number(pricing.customer_double_rate || 0)
+  const customerAdditionalCharge = Number(pricing.customer_additional_charge || 0)
+
+  return [
+    {
+      ...createOption(),
+      print_type: "single",
+      price: formatSuggestedPrice((pages * customerSingleRate) + customerAdditionalCharge),
+      max_copies: "15",
+    },
+    {
+      ...createOption(),
+      print_type: "double",
+      price: formatSuggestedPrice(((pages / 2) * customerDoubleRate) + customerAdditionalCharge),
+      max_copies: "15",
+    },
+  ]
+}
+
+const readPdfPageCount = async (file) => {
+  const buffer = await file.arrayBuffer()
+  const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(buffer) }).promise
+  const pageCount = pdf.numPages
+  await pdf.destroy()
+  return pageCount
+}
 
 function BookCatalogManager({ books, loading, query, onRefresh }) {
   const [form, setForm] = useState(createBookForm)
   const [editingBookId, setEditingBookId] = useState(null)
   const [removedOptionIds, setRemovedOptionIds] = useState([])
   const [saving, setSaving] = useState(false)
+  const [pricingGenerating, setPricingGenerating] = useState(false)
+  const [detectedPages, setDetectedPages] = useState(0)
   const [deleteCandidate, setDeleteCandidate] = useState(null)
   const [deletingId, setDeletingId] = useState(null)
 
@@ -42,6 +85,7 @@ function BookCatalogManager({ books, loading, query, onRefresh }) {
     setForm(createBookForm())
     setEditingBookId(null)
     setRemovedOptionIds([])
+    setDetectedPages(0)
   }
 
   const startEditing = (book) => {
@@ -53,7 +97,8 @@ function BookCatalogManager({ books, loading, query, onRefresh }) {
       is_active: Boolean(book.is_active),
       is_pinned: Boolean(book.is_pinned),
       requires_details: Boolean(book.requires_details),
-      options: (book.options?.length ? book.options : [createOption()]).map((option) => ({
+      pdfFile: null,
+      options: (book.options || []).map((option) => ({
         id: option.id,
         draftId: String(option.id),
         mode: option.mode || "",
@@ -62,6 +107,7 @@ function BookCatalogManager({ books, loading, query, onRefresh }) {
         max_copies: String(option.max_copies || 15),
       })),
     })
+    setDetectedPages(Number(book.page_count || 0))
   }
 
   const updateOption = (draftId, field, value) => {
@@ -74,11 +120,6 @@ function BookCatalogManager({ books, loading, query, onRefresh }) {
   }
 
   const removeOption = (option) => {
-    if (form.options.length === 1) {
-      toast.error("A book needs at least one pricing option")
-      return
-    }
-
     if (option.id) {
       setRemovedOptionIds((current) => [...current, option.id])
     }
@@ -88,9 +129,55 @@ function BookCatalogManager({ books, loading, query, onRefresh }) {
     }))
   }
 
+  const handlePdfFileChange = async (event) => {
+    const nextFile = event.target.files?.[0] || null
+    if (!nextFile) {
+      setDetectedPages(0)
+      setForm((current) => ({ ...current, pdfFile: null }))
+      return
+    }
+
+    if (nextFile.type !== "application/pdf" && !nextFile.name.toLowerCase().endsWith(".pdf")) {
+      toast.error("Please upload a PDF file.")
+      event.target.value = ""
+      return
+    }
+
+    setPricingGenerating(true)
+    try {
+      const [pageCount, pricingResponse] = await Promise.all([
+        readPdfPageCount(nextFile),
+        API.get("/admin/settings/pdf-pricing", { cache: false }),
+      ])
+      const suggestedOptions = calculateSuggestedOptions(pageCount, pricingResponse.data || {})
+      setDetectedPages(pageCount)
+      setRemovedOptionIds((current) => [
+        ...current,
+        ...form.options.filter((option) => option.id).map((option) => option.id),
+      ])
+      setForm((current) => ({
+        ...current,
+        pdfFile: nextFile,
+        options: suggestedOptions,
+      }))
+      toast.success(`Detected ${pageCount} pages and filled prices.`)
+    } catch (error) {
+      event.target.value = ""
+      setDetectedPages(0)
+      setForm((current) => ({ ...current, pdfFile: null }))
+      toast.error(getApiErrorMessage(error, "Unable to read PDF or load prices."))
+    } finally {
+      setPricingGenerating(false)
+    }
+  }
+
   const saveBook = async (event) => {
     event.preventDefault()
     if (saving) return
+    if (pricingGenerating) {
+      toast.error("Please wait until PDF prices are filled.")
+      return
+    }
 
     const name = form.name.trim()
     const year = form.year.trim()
@@ -104,8 +191,12 @@ function BookCatalogManager({ books, loading, query, onRefresh }) {
       price: Number(option.price),
       max_copies: Number(option.max_copies),
     }))
+    if (options.length === 0 && !form.pdfFile) {
+      toast.error("Add a customer price or upload a PDF to generate suggested prices.")
+      return
+    }
     if (options.some((option) => !Number.isFinite(option.price) || option.price <= 0)) {
-      toast.error("Every pricing option needs a valid price")
+      toast.error("Enter a valid customer price.")
       return
     }
     if (options.some((option) => !Number.isInteger(option.max_copies) || option.max_copies <= 0)) {
@@ -115,6 +206,12 @@ function BookCatalogManager({ books, loading, query, onRefresh }) {
 
     setSaving(true)
     try {
+      if (form.pdfFile && form.pdfFile.type !== "application/pdf" && !form.pdfFile.name.toLowerCase().endsWith(".pdf")) {
+        toast.error("Please upload a PDF file.")
+        setSaving(false)
+        return
+      }
+
       const bookPayload = {
         name,
         year,
@@ -140,6 +237,13 @@ function BookCatalogManager({ books, loading, query, onRefresh }) {
       }))
 
       await Promise.all(removedOptionIds.map((optionId) => API.delete(`/admin/book-options/${optionId}`)))
+
+      if (form.pdfFile) {
+        const pdfPayload = new FormData()
+        pdfPayload.append("file", form.pdfFile)
+        await API.post(`/admin/books/${bookId}/pdf`, pdfPayload)
+      }
+
       await onRefresh(true)
       toast.success(editingBookId ? "Book updated" : "Book added")
       resetForm()
@@ -234,9 +338,35 @@ function BookCatalogManager({ books, loading, query, onRefresh }) {
           </label>
         </div>
 
+        <div className="mt-4 rounded-xl border border-white/10 bg-black/20 p-3">
+          <div className="mb-2 flex items-center gap-2">
+            <FileText className="h-4 w-4 text-yellow-400" />
+            <p className="text-xs font-bold uppercase tracking-[0.16em] text-white/50">
+              {editingBookId ? "Replace PDF" : "PDF Upload"}
+            </p>
+          </div>
+          <input
+            type="file"
+            accept="application/pdf,.pdf"
+            onChange={handlePdfFileChange}
+            className="w-full rounded-lg border border-white/10 bg-[#151515] px-2 py-2 text-xs text-white file:mr-3 file:rounded-md file:border-0 file:bg-yellow-400 file:px-3 file:py-1.5 file:text-xs file:font-bold file:text-black"
+          />
+          <p className="mt-2 text-xs text-white/35">
+            {pricingGenerating
+              ? "Reading PDF and filling prices..."
+              : form.pdfFile
+              ? form.pdfFile.name
+              : detectedPages
+                ? `${detectedPages} pages detected.`
+              : editingBookId
+                ? "Leave empty to keep the existing PDF."
+                : "Upload a PDF to enable customer preview."}
+          </p>
+        </div>
+
         <div className="mt-5 border-t border-white/10 pt-4">
           <div className="mb-3 flex items-center justify-between">
-            <p className="text-xs font-bold uppercase tracking-[0.16em] text-white/50">Pricing</p>
+            <p className="text-xs font-bold uppercase tracking-[0.16em] text-white/50">Customer Prices</p>
             <button
               type="button"
               onClick={() => setForm((current) => ({ ...current, options: [...current.options, createOption()] }))}
@@ -248,6 +378,11 @@ function BookCatalogManager({ books, loading, query, onRefresh }) {
           </div>
 
           <div className="space-y-3">
+            {form.options.length === 0 && (
+              <div className="rounded-xl border border-dashed border-white/10 bg-black/20 p-4 text-xs text-white/40">
+                Upload a PDF to generate single-side and double-side suggested prices from the Prices tab, or add a manual customer price.
+              </div>
+            )}
             {form.options.map((option) => (
               <div key={option.draftId} className="rounded-xl border border-white/10 bg-black/20 p-3">
                 <div className="grid grid-cols-2 gap-2">
@@ -265,22 +400,25 @@ function BookCatalogManager({ books, loading, query, onRefresh }) {
                     aria-label="Print side"
                     className="rounded-lg border border-white/10 bg-[#151515] px-2 py-2 text-xs text-white outline-none"
                   >
-                    <option value="">Standard side</option>
+                    <option value="">Choose side</option>
                     <option value="single">Single side</option>
                     <option value="double">Double side</option>
                   </select>
                 </div>
-                <div className="mt-2 grid grid-cols-[1fr_1fr_auto] gap-2">
+                <div className="mt-3 grid gap-2 rounded-lg border border-yellow-400/20 bg-yellow-400/5 p-2">
+                  <p className="text-[10px] font-black uppercase tracking-[0.14em] text-yellow-300">Customer Selling Price</p>
                   <input
                     type="number"
                     min="0.01"
                     step="0.01"
                     value={option.price}
                     onChange={(event) => updateOption(option.draftId, "price", event.target.value)}
-                    placeholder="Price"
-                    aria-label="Price"
+                    placeholder="Customer selling price"
+                    aria-label="Customer selling price"
                     className="min-w-0 rounded-lg border border-white/10 bg-[#151515] px-2 py-2 text-xs text-white outline-none"
                   />
+                </div>
+                <div className="mt-2 grid grid-cols-[1fr_auto] gap-2">
                   <input
                     type="number"
                     min="1"
@@ -351,11 +489,12 @@ function BookCatalogManager({ books, loading, query, onRefresh }) {
                       <span className="rounded bg-white/10 px-2 py-0.5 text-[10px] font-bold text-white/60">{book.year}</span>
                       {!book.is_active && <span className="rounded bg-red-400/10 px-2 py-0.5 text-[10px] font-bold text-red-300">ARCHIVED</span>}
                       {book.is_pinned && <span className="rounded bg-yellow-400/10 px-2 py-0.5 text-[10px] font-bold text-yellow-300">PINNED</span>}
+                      {book.page_count && <span className="rounded bg-blue-400/10 px-2 py-0.5 text-[10px] font-bold text-blue-300">Pages: {book.page_count}</span>}
                     </div>
                     <div className="mt-3 flex flex-wrap gap-2">
                       {(book.options || []).map((option) => (
                         <span key={option.id} className="rounded-lg border border-white/10 bg-black/20 px-2.5 py-1.5 text-xs text-white/70">
-                          {option.mode || "Standard"} / {option.print_type || "Standard"} - Rs {Number(option.price || 0).toFixed(2)}
+                          {option.mode ? `${option.mode} / ` : ""}{option.print_type || "Side not set"} - Customer Rs {Number(option.price || 0).toFixed(2)}
                         </span>
                       ))}
                     </div>
