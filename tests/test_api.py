@@ -2008,6 +2008,37 @@ def test_book_preview_page_is_limited_without_exposing_pdf(client, app_module, m
     assert client.get(f"/books/{book_id}/preview-page?page={app_module.BOOK_PREVIEW_MAX_PAGES + 1}").status_code == 404
 
 
+def test_book_preview_recovers_missing_persisted_pages_for_an_uploaded_pdf(client, app_module, monkeypatch):
+    db = app_module.SessionLocal()
+    try:
+        book = app_module.models.Book(
+            name="Recovered Preview",
+            year="Y29",
+            is_active=True,
+            pdf_url="https://res.cloudinary.com/example/raw/upload/batprint/books/recovered.pdf",
+            pdf_public_id="batprint/books/recovered",
+            page_count=1,
+        )
+        db.add(book)
+        db.commit()
+        book_id = book.id
+    finally:
+        db.close()
+
+    def restore_preview(book, db):
+        db.add(app_module.models.BookPreviewPage(
+            book_id=book.id,
+            page_number=1,
+            preview_url="https://res.cloudinary.com/example/image/upload/batprint/book-previews/recovered.webp",
+        ))
+        db.commit()
+
+    monkeypatch.setattr(app_module, "ensure_persistent_book_preview_pages", restore_preview)
+    response = client.get(f"/books/{book_id}/preview-page?page=1")
+    assert response.status_code == 200
+    assert response.json()["preview_url"].startswith("https://res.cloudinary.com/")
+
+
 def test_invalid_book_pdf_is_rejected_without_changing_existing_pdf(client, app_module, monkeypatch):
     create_admin(app_module)
     mock_book_preview_generation(monkeypatch, app_module)

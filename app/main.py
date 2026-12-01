@@ -1318,7 +1318,11 @@ def serialize_book(book: models.Book):
         "year": book.year,
         "requires_details": bool(getattr(book, "requires_details", False)),
         "is_pinned": bool(getattr(book, "is_pinned", False)),
-        "has_pdf_preview": bool(getattr(book, "pdf_url", None)),
+        "has_pdf_preview": bool(
+            getattr(book, "pdf_url", None)
+            and getattr(book, "pdf_public_id", None)
+            and (getattr(book, "page_count", None) or 0) > 0
+        ),
         "options": options,
     }
 
@@ -2264,6 +2268,23 @@ def get_book_pdf_preview(
         )
         .first()
     )
+    if not preview_page:
+        # Older Admin uploads can have a Cloudinary PDF but no persisted preview
+        # rows. Recreate only the same capped preview pages on first use; this
+        # never exposes the source PDF or changes the customer preview scope.
+        try:
+            ensure_persistent_book_preview_pages(book, db)
+        except HTTPException as exc:
+            logger.exception("book preview recovery failed book_id=%s", book.id)
+            raise HTTPException(status_code=503, detail="Preview temporarily unavailable") from exc
+        preview_page = (
+            db.query(models.BookPreviewPage)
+            .filter(
+                models.BookPreviewPage.book_id == book.id,
+                models.BookPreviewPage.page_number == page,
+            )
+            .first()
+        )
     if not preview_page:
         raise HTTPException(status_code=404, detail="Preview page unavailable")
     return JSONResponse(
