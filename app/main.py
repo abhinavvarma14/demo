@@ -2454,7 +2454,10 @@ def get_banners(
     if not include_all:
         query = query.filter(models.Banner.active.is_(True))
     banners = query.order_by(models.Banner.created_at.desc()).all()
-    return [serialize_banner(banner) for banner in banners]
+    return JSONResponse(
+        content=[serialize_banner(banner) for banner in banners],
+        headers={"Cache-Control": "public, max-age=60, stale-while-revalidate=300"},
+    )
 
 
 @app.get("/admin/banners")

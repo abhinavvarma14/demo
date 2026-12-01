@@ -1,5 +1,10 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "headers": [
+    { "source": "/empty-states/(.*)", "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }] },
+    { "source": "/bat-logo.png", "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }] },
+    { "source": "/batman.jpeg", "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }] }
+  ],
   "rewrites": [
     { "source": "/sitemap.xml", "destination": "https://demo-production-902a.up.railway.app/seo/sitemap.xml" },
     { "source": "/books/:bookId", "destination": "https://demo-production-902a.up.railway.app/seo/books/:bookId" },

@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { AnimatePresence, motion } from "framer-motion"
 import { Link } from "react-router-dom"
 import API, { API_BASE_URL } from "../api/api"
+import { optimizeImageUrl, retryImageUrl } from "../utils/imageDelivery"
 
 const AUTO_SLIDE_DELAY = 6500
 const IDLE_RESUME_DELAY = 4200
@@ -27,6 +28,8 @@ function TopBannerCarousel() {
   const [direction, setDirection] = useState(1)
   const [isPaused, setIsPaused] = useState(false)
   const [isVisible, setIsVisible] = useState(true)
+  const [imageRetry, setImageRetry] = useState(0)
+  const [imageLoaded, setImageLoaded] = useState(false)
   const [mobileView, setMobileView] = useState(() =>
     typeof window !== "undefined" ? window.matchMedia("(max-width: 767px)").matches : false
   )
@@ -34,14 +37,26 @@ function TopBannerCarousel() {
   const slideTimerRef = useRef(null)
   const resumeTimerRef = useRef(null)
   const dragMovedRef = useRef(false)
+  const bannerRetryTimerRef = useRef(null)
+  const imageRetryTimerRef = useRef(null)
 
   const fetchBanners = useCallback(async ({ bypassCache = false } = {}) => {
-    try {
-      const res = await API.get("/api/banners", { cache: !bypassCache })
-      setBanners((res.data || []).filter((banner) => banner.active))
-    } catch (error) {
-      console.log(error)
+    let lastError
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        const res = await API.get("/api/banners", { cache: attempt === 0 && !bypassCache })
+        setBanners((res.data || []).filter((banner) => banner.active))
+        return
+      } catch (error) {
+        lastError = error
+        if (attempt < 2) {
+          await new Promise((resolve) => {
+            bannerRetryTimerRef.current = window.setTimeout(resolve, 700 * (attempt + 1))
+          })
+        }
+      }
     }
+    console.error("Banner loading failed after retries", lastError)
   }, [])
 
   useEffect(() => {
@@ -58,6 +73,8 @@ function TopBannerCarousel() {
     window.addEventListener("api-cache-invalidated", handleCacheInvalidated)
     return () => {
       window.clearTimeout(initialFetch)
+      window.clearTimeout(bannerRetryTimerRef.current)
+      window.clearTimeout(imageRetryTimerRef.current)
       window.removeEventListener("api-cache-invalidated", handleCacheInvalidated)
     }
   }, [fetchBanners])
@@ -86,6 +103,8 @@ function TopBannerCarousel() {
 
   const goToIndex = useCallback((index) => {
     setDirection(index > safeActiveIndex ? 1 : -1)
+    setImageRetry(0)
+    setImageLoaded(false)
     setActiveIndex(index)
     pauseAuto()
   }, [pauseAuto, safeActiveIndex])
@@ -93,6 +112,8 @@ function TopBannerCarousel() {
   const goBy = useCallback((delta) => {
     if (preparedBanners.length < 2) return
     setDirection(delta > 0 ? 1 : -1)
+    setImageRetry(0)
+    setImageLoaded(false)
     setActiveIndex((current) => (current + delta + preparedBanners.length) % preparedBanners.length)
   }, [preparedBanners.length])
 
@@ -128,16 +149,6 @@ function TopBannerCarousel() {
     return () => window.clearTimeout(slideTimerRef.current)
   }, [goBy, isPaused, isVisible, preparedBanners.length, activeIndex])
 
-  if (preparedBanners.length === 0) {
-    return null
-  }
-
-  const banner = preparedBanners[safeActiveIndex] || preparedBanners[0]
-  const clickable = banner.clickable && banner.link
-  const bannerLink = clickable
-    ? (/^https?:\/\//i.test(banner.link) ? banner.link : `https://${String(banner.link).replace(/^\/+/, "")}`)
-    : ""
-
   const handleDragEnd = (_, info) => {
     const swipe = Math.abs(info.offset.x) * info.velocity.x
     dragMovedRef.current = Math.abs(info.offset.x) > 10
@@ -158,15 +169,37 @@ function TopBannerCarousel() {
     }
   }
 
+  const retryBannerImage = () => {
+    if (imageRetry >= 2) return
+    window.clearTimeout(imageRetryTimerRef.current)
+    imageRetryTimerRef.current = window.setTimeout(() => setImageRetry((current) => current + 1), 500 * (imageRetry + 1))
+  }
+
+  if (preparedBanners.length === 0) {
+    return null
+  }
+
+  const banner = preparedBanners[safeActiveIndex] || preparedBanners[0]
+  const renderedImageSrc = retryImageUrl(optimizeImageUrl(banner.imageSrc, { width: mobileView ? 900 : 1600 }), imageRetry)
+  const bannerSrcSet = /^https:\/\/res\.cloudinary\.com\//i.test(banner.imageSrc)
+    ? `${optimizeImageUrl(banner.imageSrc, { width: 640 })} 640w, ${optimizeImageUrl(banner.imageSrc, { width: 960 })} 960w, ${optimizeImageUrl(banner.imageSrc, { width: 1600 })} 1600w`
+    : undefined
+  const clickable = banner.clickable && banner.link
+  const bannerLink = clickable
+    ? (/^https?:\/\//i.test(banner.link) ? banner.link : `https://${String(banner.link).replace(/^\/+/, "")}`)
+    : ""
+
   const slide = (
     <div className="premium-card banner-container relative overflow-hidden rounded-2xl border border-white/10 bg-white/5">
       <AnimatePresence mode="wait" custom={direction}>
         <motion.img
-          key={banner.imageSrc}
-          src={banner.imageSrc}
+          key={renderedImageSrc}
+          src={renderedImageSrc}
+          srcSet={bannerSrcSet}
+          sizes="(max-width: 767px) 100vw, min(980px, 100vw)"
           alt={banner.title || "Banner"}
-          className="banner-img h-full w-full object-cover object-center"
-          loading="lazy"
+          className={`banner-img h-full w-full object-cover object-center ${imageLoaded ? "banner-img-loaded" : "banner-img-pending"}`}
+          loading={safeActiveIndex === 0 ? "eager" : "lazy"}
           decoding="async"
           fetchPriority={safeActiveIndex === 0 ? "high" : "auto"}
           custom={direction}
@@ -174,7 +207,12 @@ function TopBannerCarousel() {
           animate={{ opacity: 1, x: 0, scale: 1 }}
           exit={{ opacity: 0, x: direction * -18, scale: 0.997 }}
           transition={{ duration: 0.52, ease: [0.22, 1, 0.36, 1] }}
+          onLoad={() => setImageLoaded(true)}
           onError={(event) => {
+            if (imageRetry < 2) {
+              retryBannerImage()
+              return
+            }
             event.currentTarget.onerror = null
             event.currentTarget.src = "/empty-states/no-books.png"
           }}
@@ -272,6 +310,15 @@ function TopBannerCarousel() {
           object-position: center;
           transition: transform 520ms ease;
           will-change: transform, opacity;
+          opacity: 0;
+        }
+
+        .banner-img-loaded {
+          opacity: 1;
+        }
+
+        .banner-img-pending {
+          opacity: 0;
         }
 
         .banner-dot {

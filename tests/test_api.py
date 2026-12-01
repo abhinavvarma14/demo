@@ -3123,8 +3123,9 @@ def test_admin_can_link_a_banner_to_the_in_app_referral_page(client, app_module,
     assert created.status_code == 200, created.text
     assert created.json()["link"] == "/refer-and-earn" and created.json()["clickable"] is True  # not rewritten to https://...
     assert created.json()["image_url"].startswith("https://res.cloudinary.com/")
-    public = client.get("/api/banners").json()
-    assert any(banner["link"] == "/refer-and-earn" for banner in public)
+    public_response = client.get("/api/banners")
+    assert public_response.headers["cache-control"] == "public, max-age=60, stale-while-revalidate=300"
+    assert any(banner["link"] == "/refer-and-earn" for banner in public_response.json())
 
     external = client.post(
         "/admin/banners",
