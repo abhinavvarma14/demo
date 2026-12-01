@@ -16,7 +16,7 @@ from contextlib import asynccontextmanager
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
-from urllib.parse import quote, urlencode, urlparse
+from urllib.parse import quote, unquote, urlencode, urlparse
 from xml.sax.saxutils import escape
 from html import escape as html_escape
 
@@ -1302,6 +1302,28 @@ def get_cached_book_pdf_bytes(public_id: str) -> bytes:
     return fetch_book_pdf_bytes_from_cloudinary(public_id)
 
 
+def cloudinary_public_id_from_pdf_url(pdf_url: str | None) -> str | None:
+    """Recover the raw-upload public ID for legacy Cloudinary book records."""
+    if not pdf_url:
+        return None
+    parsed = urlparse(pdf_url)
+    if parsed.scheme != "https" or parsed.netloc != "res.cloudinary.com":
+        return None
+    marker = "/raw/upload/"
+    if marker not in parsed.path:
+        return None
+    public_path = parsed.path.split(marker, 1)[1].lstrip("/")
+    # Cloudinary delivery URLs may include /v123.../ before the public ID.
+    parts = public_path.split("/", 1)
+    if len(parts) == 2 and re.fullmatch(r"v\d+", parts[0]):
+        public_path = parts[1]
+    return unquote(public_path) or None
+
+
+def book_has_preview_source(book: models.Book) -> bool:
+    return bool(getattr(book, "pdf_url", None) and (getattr(book, "pdf_public_id", None) or cloudinary_public_id_from_pdf_url(book.pdf_url)))
+
+
 def serialize_book(book: models.Book):
     options = [
         {
@@ -1318,11 +1340,7 @@ def serialize_book(book: models.Book):
         "year": book.year,
         "requires_details": bool(getattr(book, "requires_details", False)),
         "is_pinned": bool(getattr(book, "is_pinned", False)),
-        "has_pdf_preview": bool(
-            getattr(book, "pdf_url", None)
-            and getattr(book, "pdf_public_id", None)
-            and (getattr(book, "page_count", None) or 0) > 0
-        ),
+        "has_pdf_preview": book_has_preview_source(book),
         "options": options,
     }
 
@@ -2253,8 +2271,21 @@ def get_book_pdf_preview(
         .filter(models.Book.id == book_id, models.Book.is_active.is_(True))
         .first()
     )
-    if not book or not book.pdf_url or not book.pdf_public_id:
+    if not book or not book_has_preview_source(book):
         raise HTTPException(status_code=404, detail="Preview unavailable")
+
+    if not book.pdf_public_id:
+        book.pdf_public_id = cloudinary_public_id_from_pdf_url(book.pdf_url)
+        if not book.pdf_public_id:
+            raise HTTPException(status_code=404, detail="Preview unavailable")
+        try:
+            if not book.page_count:
+                book.page_count = count_pdf_pages_or_raise(get_cached_book_pdf_bytes(book.pdf_public_id))
+            db.commit()
+        except HTTPException as exc:
+            db.rollback()
+            logger.exception("legacy PDF preview recovery failed book_id=%s", book.id)
+            raise HTTPException(status_code=503, detail="Preview temporarily unavailable") from exc
 
     available_preview_pages = min(book.page_count or BOOK_PREVIEW_MAX_PAGES, BOOK_PREVIEW_MAX_PAGES)
     if page > available_preview_pages:

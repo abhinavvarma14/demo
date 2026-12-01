@@ -2039,6 +2039,33 @@ def test_book_preview_recovers_missing_persisted_pages_for_an_uploaded_pdf(clien
     assert response.json()["preview_url"].startswith("https://res.cloudinary.com/")
 
 
+def test_legacy_cloudinary_pdf_url_enables_preview_without_stored_public_id(client, app_module, monkeypatch):
+    db = app_module.SessionLocal()
+    try:
+        book = app_module.models.Book(
+            name="Legacy Cloudinary Preview",
+            year="Y29",
+            is_active=True,
+            pdf_url="https://res.cloudinary.com/example/raw/upload/v123/batprint/books/legacy.pdf",
+            page_count=1,
+        )
+        db.add(book)
+        db.commit()
+        book_id = book.id
+    finally:
+        db.close()
+
+    monkeypatch.setattr(app_module, "ensure_persistent_book_preview_pages", lambda _book, _db: _db.add(app_module.models.BookPreviewPage(
+        book_id=book_id,
+        page_number=1,
+        preview_url="https://res.cloudinary.com/example/image/upload/batprint/book-previews/legacy.webp",
+    )) or _db.commit())
+    response = client.get(f"/books/{book_id}/preview-page?page=1")
+    assert response.status_code == 200
+    public_book = next(item for item in client.get("/books").json() if item["id"] == book_id)
+    assert public_book["has_pdf_preview"] is True
+
+
 def test_invalid_book_pdf_is_rejected_without_changing_existing_pdf(client, app_module, monkeypatch):
     create_admin(app_module)
     mock_book_preview_generation(monkeypatch, app_module)
