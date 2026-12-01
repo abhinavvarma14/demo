@@ -5,13 +5,13 @@ import { createPortal } from "react-dom"
 import { BookOpen, CheckCircle2, Gift, Ticket, Upload, X, XCircle, Zap } from "lucide-react"
 import API from "../api/api"
 import EmptyState from "../components/EmptyState"
-import emptyCartImage from "../assets/empty-states/empty-cart.png"
 import toast from "react-hot-toast"
 import { isLoggedIn } from "../utils/auth"
 import { getApiErrorMessage } from "../utils/apiError"
 
 const APPLIED_COUPON_KEY = "batprint.appliedCoupon"
 const APPLIED_REWARD_KEY = "batprint.referralRewardApplied"
+const emptyCartImage = "/empty-states/empty-cart.png"
 
 function useDebouncedSync(delay = 500) {
   const pending = useRef(new Map())

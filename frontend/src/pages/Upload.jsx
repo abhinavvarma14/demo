@@ -209,6 +209,7 @@ function Upload() {
             src={previewUrl}
             alt="PDF preview"
             className="w-full rounded-xl border border-white/10"
+            onError={(event) => { event.currentTarget.style.display = "none" }}
           />
         </div>
       )}

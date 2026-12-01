@@ -4,9 +4,6 @@ import { LayoutGrid, Search, Upload } from "lucide-react"
 import API from "../api/api"
 import BookCard from "../components/BookCard"
 import EmptyState from "../components/EmptyState"
-import noBooksImage from "../assets/empty-states/no-books.png"
-import noBooksAvailableImage from "../assets/empty-states/no-books-available.png"
-import refreshImage from "../assets/empty-states/refresh.png"
 import SearchBar from "../components/SearchBar"
 import TopBannerCarousel from "../components/TopBannerCarousel"
 import toast from "react-hot-toast"
@@ -14,6 +11,9 @@ import { getApiErrorMessage } from "../utils/apiError"
 import { prefetchRoute } from "../utils/routePrefetch"
 
 const HOME_FILTER_KEY = "batprint-home-filters"
+const noBooksImage = "/empty-states/no-books.png"
+const noBooksAvailableImage = "/empty-states/no-books-available.png"
+const refreshImage = "/empty-states/refresh.png"
 
 function Home(){
   const navigate = useNavigate()
@@ -150,6 +150,7 @@ function Home(){
                 height={1278}
                 className="h-auto w-full select-none"
                 draggable="false"
+                onError={(event) => { event.currentTarget.style.display = "none" }}
               />
             </button>
           </div>
@@ -188,6 +189,7 @@ function Home(){
                   height={1199}
                   className="h-auto w-full select-none"
                   draggable="false"
+                  onError={(event) => { event.currentTarget.style.display = "none" }}
                 />
                 <button
                   type="button"

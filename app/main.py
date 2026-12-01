@@ -1141,6 +1141,45 @@ def upload_book_preview_image_to_cloudinary(book_id: int, page_number: int, imag
     return {"preview_url": preview_url, "preview_public_id": payload.get("public_id")}
 
 
+def upload_image_to_cloudinary(image_bytes: bytes, filename: str, folder: str) -> str:
+    """Store an admin-managed image durably without exposing Cloudinary credentials."""
+    if not image_bytes:
+        raise HTTPException(status_code=400, detail="Please choose an image.")
+    if len(image_bytes) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Image must be smaller than 10 MB.")
+
+    suffix = Path(filename or "image").suffix.lower()
+    if suffix not in {".avif", ".gif", ".jpeg", ".jpg", ".png", ".webp"}:
+        raise HTTPException(status_code=400, detail="Please upload a PNG, JPG, WEBP, GIF, or AVIF image.")
+
+    config = get_cloudinary_config()
+    timestamp = int(time.time())
+    params = {
+        "folder": folder,
+        "public_id": f"{Path(filename or 'image').stem[:60]}-{uuid.uuid4().hex}",
+        "timestamp": timestamp,
+    }
+    signature = cloudinary_signature(params, config["api_secret"])
+    try:
+        response = requests.post(
+            f"https://api.cloudinary.com/v1_1/{config['cloud_name']}/image/upload",
+            data={**params, "api_key": config["api_key"], "signature": signature},
+            files={"file": (filename or "image", image_bytes)},
+            timeout=30,
+        )
+        response.raise_for_status()
+        payload = response.json()
+    except requests.RequestException:
+        logger.exception("cloudinary image upload failed folder=%s", folder)
+        raise HTTPException(status_code=502, detail="Image upload failed. Please try again.")
+
+    secure_url = payload.get("secure_url") or payload.get("url")
+    if not secure_url or not str(secure_url).startswith("https://"):
+        logger.error("cloudinary image upload response missing secure URL folder=%s", folder)
+        raise HTTPException(status_code=502, detail="Image upload failed. Please try again.")
+    return secure_url
+
+
 def generate_book_preview_pages(book_id: int, pdf_bytes: bytes, total_pages: int) -> list[dict]:
     """Render only the customer-visible pages while an admin upload is in progress."""
     document = None
@@ -1783,13 +1822,14 @@ def seed_payment_settings(db: Session):
             set_setting_value(db, PAYMENT_UPI_SETTING_KEY, DEFAULT_PAYMENT_UPI_ID)
 
 
-def save_uploaded_asset(file: UploadFile, prefix: str) -> str:
-    extension = Path(file.filename or "").suffix or ".bin"
-    stored_filename = f"{prefix}_{uuid.uuid4().hex}{extension}"
-    destination = UPLOAD_DIR / stored_filename
-    with destination.open("wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
-    return stored_filename
+def local_upload_path(url: str | None) -> Path | None:
+    """Resolve only legacy /uploads URLs; never accept an arbitrary filesystem path."""
+    if not url or not url.startswith("/uploads/"):
+        return None
+    filename = Path(url).name
+    if not filename or filename in {".", ".."}:
+        return None
+    return UPLOAD_DIR / filename
 
 
 def generate_system_password() -> str:
@@ -2437,10 +2477,10 @@ async def create_banner(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_current_admin_user),
 ):
-    stored_filename = save_uploaded_asset(image, "banner")
+    image_url = upload_image_to_cloudinary(await image.read(), image.filename or "banner-image", "batprint/banners")
     banner = models.Banner(
         id=uuid.uuid4().hex,
-        image_url=f"/uploads/{stored_filename}",
+        image_url=image_url,
         title=(title or "").strip() or None,
         subtitle=(subtitle or "").strip() or None,
         link=normalize_external_link(link),
@@ -2471,16 +2511,7 @@ async def update_banner(
         raise HTTPException(status_code=404, detail="Banner not found")
 
     if image is not None and image.filename:
-        previous_image = banner.image_url
-        stored_filename = save_uploaded_asset(image, "banner")
-        banner.image_url = f"/uploads/{stored_filename}"
-        if previous_image and previous_image.startswith("/uploads/"):
-            old_path = Path("app") / previous_image.lstrip("/")
-            if old_path.exists():
-                try:
-                    old_path.unlink()
-                except OSError:
-                    logger.warning("failed to delete old banner image banner_id=%s path=%s", banner.id, old_path)
+        banner.image_url = upload_image_to_cloudinary(await image.read(), image.filename, "batprint/banners")
 
     if title is not None:
         banner.title = title.strip() or None
@@ -2509,20 +2540,58 @@ def delete_banner(
     if not banner:
         raise HTTPException(status_code=404, detail="Banner not found")
 
-    image_url = banner.image_url
     db.delete(banner)
     db.commit()
 
-    if image_url and image_url.startswith("/uploads/"):
-        image_path = Path("app") / image_url.lstrip("/")
-        if image_path.exists():
-            try:
-                image_path.unlink()
-            except OSError:
-                logger.warning("failed to delete banner image banner_id=%s path=%s", banner_id, image_path)
-
     logger.info("admin deleted banner admin_id=%s banner_id=%s", current_user.id, banner_id)
     return {"message": "Banner deleted"}
+
+
+@app.get("/admin/assets/local-image-report")
+def local_image_report(
+    db: Session = Depends(get_db), current_user: models.User = Depends(get_current_admin_user),
+):
+    """List legacy database image references without exposing server filesystem paths."""
+    banners = [banner.id for banner in db.query(models.Banner).all() if local_upload_path(banner.image_url)]
+    previews = [page.id for page in db.query(models.BookPreviewPage).all() if local_upload_path(page.preview_url)]
+    return {"legacy_banner_count": len(banners), "legacy_preview_count": len(previews), "banner_ids": banners, "preview_ids": previews}
+
+
+@app.post("/admin/assets/migrate-local-images")
+def migrate_local_images_to_cloudinary(
+    db: Session = Depends(get_db), current_user: models.User = Depends(get_current_admin_user),
+):
+    """Migrate surviving legacy images while deliberately retaining their source files."""
+    migrated = {"banners": 0, "previews": 0}
+    unavailable = []
+    for banner in db.query(models.Banner).all():
+        source = local_upload_path(banner.image_url)
+        if not source:
+            continue
+        if not source.is_file():
+            unavailable.append({"type": "banner", "id": banner.id})
+            continue
+        try:
+            banner.image_url = upload_image_to_cloudinary(source.read_bytes(), source.name, "batprint/banners")
+            migrated["banners"] += 1
+        except HTTPException:
+            logger.exception("legacy banner migration failed banner_id=%s", banner.id)
+
+    for preview in db.query(models.BookPreviewPage).all():
+        source = local_upload_path(preview.preview_url)
+        if not source:
+            continue
+        if not source.is_file():
+            unavailable.append({"type": "preview", "id": preview.id})
+            continue
+        try:
+            preview.preview_url = upload_image_to_cloudinary(source.read_bytes(), source.name, "batprint/book-previews")
+            migrated["previews"] += 1
+        except HTTPException:
+            logger.exception("legacy preview migration failed preview_id=%s", preview.id)
+
+    db.commit()
+    return {"migrated": migrated, "unavailable": unavailable, "source_files_retained": True}
 
 
 @app.post("/admin/book-options")
@@ -3971,7 +4040,10 @@ def accountant_priority_delivery_orders(
     speed: str | None = Query(None), fulfilment_status: str | None = Query(None),
     db: Session = Depends(get_db), current_user: models.User = Depends(get_current_manager_user),
 ):
-    return [serialize_manager_priority_order(order) for order in priority_delivery_orders_query(db, speed, fulfilment_status)]
+    orders = priority_delivery_orders_query(db, speed, fulfilment_status)
+    if current_user.role == "manager":
+        orders = [order for order in orders if order.status != "delivered"]
+    return [serialize_manager_priority_order(order) for order in orders]
 
 
 @app.patch("/admin/faster-delivery/orders/{order_id}")
@@ -3984,7 +4056,10 @@ def update_priority_delivery_status(
     allowed = {"pending", "processing", "ready_for_dispatch", "dispatched", "delivered"}
     if payload.status not in allowed:
         raise HTTPException(status_code=422, detail="Invalid priority fulfilment status.")
-    order = db.query(models.Order).filter(models.Order.id == order_id, models.Order.delivery_upgrade_total > 0).first()
+    query = db.query(models.Order).filter(models.Order.id == order_id, models.Order.delivery_upgrade_total > 0)
+    if current_user.role == "manager":
+        query = query.filter(models.Order.status != "delivered")
+    order = query.first()
     if not order:
         raise HTTPException(status_code=404, detail="Priority delivery order not found")
     order.priority_fulfilment_status = payload.status
@@ -5695,6 +5770,7 @@ MANAGER_STATUS_MAP = {
 def manager_orders(
     status: str | None = Query(None),
     query: str | None = Query(None, max_length=120),
+    batch_id: str | None = Query(None, max_length=20),
     delivery_priority: str | None = Query(None),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_current_manager_user),
@@ -5708,6 +5784,7 @@ def manager_orders(
             joinedload(models.Order.batch),
         )
         .filter(models.Order.status.in_(PAYMENT_APPROVED_STATUSES))
+        .filter(models.Order.status != "delivered")
     )
     if status:
         normalized_status = MANAGER_STATUS_MAP.get(status, status)
@@ -5721,6 +5798,12 @@ def manager_orders(
             models.Order.user_name.ilike(term),
             models.Order.contact_number.ilike(term),
         ))
+    if batch_id == "unbatched":
+        orders_query = orders_query.filter(models.Order.batch_ref_id.is_(None))
+    elif batch_id:
+        if not batch_id.isdigit() or int(batch_id) < 1:
+            raise HTTPException(status_code=422, detail="Invalid batch filter.")
+        orders_query = orders_query.filter(models.Order.batch_ref_id == int(batch_id))
     if delivery_priority:
         if delivery_priority not in {"standard", "faster", "fastest"}:
             raise HTTPException(status_code=422, detail="Invalid delivery priority filter.")
@@ -5739,7 +5822,7 @@ def update_manager_order_status(
     order = (
         db.query(models.Order)
         .options(joinedload(models.Order.items).joinedload(models.OrderItem.upload))
-        .filter(models.Order.id == order_id)
+        .filter(models.Order.id == order_id, models.Order.status != "delivered")
         .first()
     )
     if not order:
@@ -5819,7 +5902,8 @@ def mark_delivery_order_delivered(
 
     order.delivered_at = datetime.now(timezone.utc)
     order.status = "delivered"
-    order.payment_status = "delivered"
+    # Fulfilment completion must not overwrite the independently confirmed payment state.
+    order.payment_status = "paid"
     db.add(models.PaymentDecisionEvent(
         order_id=order.id, actor_id=current_user.id, actor_username=current_user.username,
         actor_role=current_user.role, event="delivered", previous_status="ready_for_delivery",
@@ -6423,6 +6507,18 @@ def serialize_batch(batch: models.PrintBatch):
     }
 
 
+def serialize_manager_batch(batch: models.PrintBatch):
+    return {
+        "id": batch.id,
+        "batch_id": batch.batch_id,
+        "status": batch.status,
+        "total_orders": batch.total_orders,
+        "created_at": iso_utc(batch.created_at),
+        "printing_started_at": iso_utc(batch.printing_started_at),
+        "delivery_ready_at": iso_utc(batch.delivery_ready_at),
+    }
+
+
 @app.post("/admin/batches")
 def create_batch(
     payload: schemas.BatchCreate,
@@ -6437,11 +6533,11 @@ def create_batch(
     orders = (
         db.query(models.Order)
         .options(joinedload(models.Order.items))
-        .filter(models.Order.id.in_(order_ids), models.Order.status == "approved")
+        .filter(models.Order.id.in_(order_ids), models.Order.status == "approved", models.Order.batch_ref_id.is_(None))
         .all()
     )
-    if not orders:
-        raise HTTPException(status_code=400, detail="No approved orders found with the given IDs")
+    if len(orders) != len(set(order_ids)):
+        raise HTTPException(status_code=409, detail="One or more selected orders are no longer available for batching")
 
     now = datetime.now(timezone.utc)
     year = now.strftime("%Y")
@@ -6487,6 +6583,17 @@ def create_batch(
     return serialize_batch(batch)
 
 
+@app.post("/manager/batches")
+def manager_create_batch(
+    payload: schemas.BatchCreate,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_manager_user),
+):
+    # The same transactional batch implementation is used for Admin and Manager.
+    batch = create_batch(payload=payload, db=db, current_user=current_user)
+    return {key: value for key, value in batch.items() if key not in {"total_revenue", "total_vendor_cost", "total_profit"}}
+
+
 @app.get("/admin/batches")
 def list_batches(
     db: Session = Depends(get_db),
@@ -6494,6 +6601,63 @@ def list_batches(
 ):
     batches = db.query(models.PrintBatch).order_by(models.PrintBatch.created_at.desc()).all()
     return [serialize_batch(b) for b in batches]
+
+
+@app.get("/manager/batches")
+def manager_list_batches(
+    db: Session = Depends(get_db), current_user: models.User = Depends(get_current_manager_user),
+):
+    batches = db.query(models.PrintBatch).order_by(models.PrintBatch.created_at.desc()).all()
+    return [serialize_manager_batch(batch) for batch in batches]
+
+
+@app.get("/manager/batches/{batch_id}")
+def manager_batch_detail(
+    batch_id: int,
+    db: Session = Depends(get_db), current_user: models.User = Depends(get_current_manager_user),
+):
+    batch = db.query(models.PrintBatch).filter(models.PrintBatch.id == batch_id).first()
+    if not batch:
+        raise HTTPException(status_code=404, detail="Batch not found")
+    orders = (
+        db.query(models.Order)
+        .options(joinedload(models.Order.items).joinedload(models.OrderItem.book), joinedload(models.Order.batch))
+        .filter(models.Order.batch_ref_id == batch.id, models.Order.status != "delivered")
+        .order_by(models.Order.created_at.asc()).all()
+    )
+    return {**serialize_manager_batch(batch), "orders": [serialize_delivery_order(order) for order in orders]}
+
+
+def manager_batch_export_rows(batch: models.PrintBatch, db: Session, delivery: bool):
+    orders = (
+        db.query(models.Order).options(joinedload(models.Order.items))
+        .filter(models.Order.batch_ref_id == batch.id, models.Order.status != "delivered").all()
+    )
+    if delivery:
+        headers = ["Batch ID", "Order ID", "Customer", "Phone", "Hostel / Location", "Delivery Type", "Packages", "Status"]
+        rows = [[batch.batch_id, order.id, order.user_name or "", order.contact_number or "", order.hostel or order.hostel_name or "", order.delivery_type, sum(item.quantity or 0 for item in order.items), order.status] for order in orders]
+    else:
+        headers = ["Batch ID", "Order ID", "Customer", "Book / File", "Quantity", "Mode", "Print Type", "Delivery Speed", "Pages"]
+        rows = [[batch.batch_id, order.id, order.user_name or "", item.item_name or item.original_filename or "Custom PDF", item.quantity, item.mode or "", item.print_type or "", item.delivery_speed or "standard", item.total_pages or ""] for order in orders for item in order.items]
+    return headers, rows
+
+
+@app.get("/manager/batches/{batch_id}/printing-excel")
+def manager_batch_printing_excel(batch_id: int, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_manager_user)):
+    batch = db.query(models.PrintBatch).filter(models.PrintBatch.id == batch_id).first()
+    if not batch:
+        raise HTTPException(status_code=404, detail="Batch not found")
+    headers, rows = manager_batch_export_rows(batch, db, delivery=False)
+    return build_excel_response(f"{batch.batch_id}-printing.xlsx", headers, rows)
+
+
+@app.get("/manager/batches/{batch_id}/delivery-excel")
+def manager_batch_delivery_excel(batch_id: int, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_manager_user)):
+    batch = db.query(models.PrintBatch).filter(models.PrintBatch.id == batch_id).first()
+    if not batch:
+        raise HTTPException(status_code=404, detail="Batch not found")
+    headers, rows = manager_batch_export_rows(batch, db, delivery=True)
+    return build_excel_response(f"{batch.batch_id}-delivery.xlsx", headers, rows)
 
 
 @app.get("/admin/batches/{batch_id}")
@@ -6619,6 +6783,16 @@ def batch_ready_for_delivery(
     db.commit()
     logger.info("admin batch ready for delivery admin_id=%s batch_id=%s", current_user.id, batch.batch_id)
     return {"message": "Batch ready for delivery", "batch_id": batch.batch_id}
+
+
+@app.post("/manager/batches/{batch_id}/start-printing")
+def manager_start_batch_printing(batch_id: int, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_manager_user)):
+    return start_batch_printing(batch_id=batch_id, db=db, current_user=current_user)
+
+
+@app.post("/manager/batches/{batch_id}/ready-for-delivery")
+def manager_batch_ready_for_delivery(batch_id: int, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_manager_user)):
+    return batch_ready_for_delivery(batch_id=batch_id, db=db, current_user=current_user)
 
 
 @app.post("/admin/orders/{order_id}/deliver")

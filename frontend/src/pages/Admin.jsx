@@ -440,17 +440,6 @@ function Admin({ defaultSection = "verification" }) {
     }
   }
 
-  // Keep this page's order list in step with an approve/reject made in the payment verification tab,
-  // so the Approved Queue is correct without reloading every order.
-  const handlePaymentDecided = useCallback((updatedOrder) => {
-    if (!updatedOrder?.id) return
-    setOrders((current) => (
-      current.some((order) => order.id === updatedOrder.id)
-        ? current.map((order) => (order.id === updatedOrder.id ? { ...order, ...updatedOrder } : order))
-        : [updatedOrder, ...current]
-    ))
-  }, [])
-
   const handleCreateBatch = async () => {
     if (batchApiUnavailable) {
       toast.error("Print batch API is not available on this backend. Redeploy Railway with the latest backend and refresh this page.")
@@ -1602,7 +1591,7 @@ function Admin({ defaultSection = "verification" }) {
                           src={banner.image_url?.startsWith("http") ? banner.image_url : `${API_BASE_URL}${banner.image_url || ""}`} 
                           className="w-32 h-20 object-cover rounded-xl border border-white/10 bg-white/5"
                           alt="Banner"
-                          onError={(e) => { e.target.src = "https://via.placeholder.com/400x200?text=Banner+Image" }}
+                          onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = "/empty-states/no-books.png" }}
                         />
                         <div className="flex-1 min-w-0">
                           <h4 className="font-bold text-white truncate">{banner.title}</h4>

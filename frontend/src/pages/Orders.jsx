@@ -5,7 +5,6 @@ import toast from "react-hot-toast"
 import { useNavigate } from "react-router-dom"
 import { isLoggedIn } from "../utils/auth"
 import { getApiErrorMessage } from "../utils/apiError"
-import noOrdersImage from "../assets/empty-states/no-orders.png"
 import OrderFeedback from "../components/OrderFeedback"
 
 const STATUS_STEPS = [
@@ -18,6 +17,7 @@ const STATUS_STEPS = [
   { key: "out_for_delivery", label: "On the way" },
   { key: "delivered", label: "Delivered" },
 ]
+const noOrdersImage = "/empty-states/no-orders.png"
 
 function StatusStepper({ status, message }) {
   const normalizedStatus = status === "batched" ? "printing" : status
@@ -177,6 +177,7 @@ function Orders() {
               height={1278}
               className="mx-auto h-auto w-full max-w-[280px] select-none"
               draggable="false"
+              onError={(event) => { event.currentTarget.style.display = "none" }}
             />
             <p className="mt-3 text-lg font-semibold text-white">No orders placed yet</p>
             <p className="mt-1 text-sm text-white/50">Your placed orders will appear here.</p>

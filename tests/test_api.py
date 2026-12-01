@@ -1052,6 +1052,59 @@ def test_delivery_role_can_view_and_complete_delivery_orders(client, app_module)
     assert empty_response.status_code == 200
     assert empty_response.json() == []
 
+    # Managers must lose access to delivered customer records, including direct calls.
+    manager_orders = client.get("/manager/orders", headers=auth_headers(delivery_token))
+    assert manager_orders.status_code == 200
+    assert all(item["id"] != order_id for item in manager_orders.json())
+    assert client.put(
+        f"/manager/orders/{order_id}/status",
+        json={"status": "out_for_delivery"},
+        headers=auth_headers(delivery_token),
+    ).status_code == 404
+
+    # Admin history remains intact, including the independently paid payment status.
+    admin_order = next(item for item in client.get("/admin/orders", headers=auth_headers(admin_token)).json() if item["id"] == order_id)
+    assert admin_order["status"] == "delivered"
+    assert admin_order["payment_status"] == "paid"
+
+
+def test_manager_can_create_non_financial_batch_without_duplicate_assignment(client, app_module):
+    signup(client, username="batchbuyer")
+    buyer_token = login(client, username="batchbuyer").json()["access_token"]
+    add_first_book_to_cart(client, buyer_token)
+    created = create_order_for(client, buyer_token, contact="9123456789")
+    assert created.status_code == 200
+    order_id = created.json()["order_id"]
+
+    create_admin(app_module)
+    admin_token = login(client, username="adminuser").json()["access_token"]
+    assert client.put(f"/admin/orders/{order_id}/status?status=approved", headers=auth_headers(admin_token)).status_code == 200
+
+    create_delivery_user(app_module, username="managerbatch")
+    manager_token = login(client, username="managerbatch").json()["access_token"]
+    manager_headers = auth_headers(manager_token)
+
+    batch_response = client.post("/manager/batches", json={"order_ids": [order_id]}, headers=manager_headers)
+    assert batch_response.status_code == 200, batch_response.text
+    batch = batch_response.json()
+    assert batch["total_orders"] == 1
+    assert not {"total_revenue", "total_vendor_cost", "total_profit"} & set(batch)
+
+    detail = client.get(f"/manager/batches/{batch['id']}", headers=manager_headers)
+    assert detail.status_code == 200
+    assert detail.json()["orders"][0]["id"] == order_id
+    assert not {"amount", "total_amount", "payment_method", "profit"} & set(detail.json()["orders"][0])
+
+    # An already-batched order cannot be included in another batch.
+    duplicate = client.post("/manager/batches", json={"order_ids": [order_id]}, headers=manager_headers)
+    assert duplicate.status_code == 409
+
+    printing_export = client.get(f"/manager/batches/{batch['id']}/printing-excel", headers=manager_headers)
+    assert printing_export.status_code == 200
+    rows = read_xlsx_rows(printing_export.content)
+    assert "Customer revenue" not in rows[0]
+    assert "Profit" not in rows[0]
+
 
 def test_cashfree_payment_attempt_only_creates_order_after_server_verification(client, app_module, monkeypatch):
     signup(client, username="cashfreebuyer")
@@ -3053,9 +3106,14 @@ def test_referral_and_wallet_endpoints_are_protected(client, app_module):
     assert client.get("/wallet/balance", headers=auth_headers(other)).json()["available"] == 0
 
 
-def test_admin_can_link_a_banner_to_the_in_app_referral_page(client, app_module):
+def test_admin_can_link_a_banner_to_the_in_app_referral_page(client, app_module, monkeypatch):
     headers = admin_headers(client, app_module)
     png = b"\x89PNG\r\n\x1a\n" + b"0" * 32
+    monkeypatch.setattr(
+        app_module,
+        "upload_image_to_cloudinary",
+        lambda _content, filename, folder: f"https://res.cloudinary.com/test/{folder}/{filename}",
+    )
     created = client.post(
         "/admin/banners",
         files={"image": ("refer.png", png, "image/png")},
@@ -3064,6 +3122,7 @@ def test_admin_can_link_a_banner_to_the_in_app_referral_page(client, app_module)
     )
     assert created.status_code == 200, created.text
     assert created.json()["link"] == "/refer-and-earn" and created.json()["clickable"] is True  # not rewritten to https://...
+    assert created.json()["image_url"].startswith("https://res.cloudinary.com/")
     public = client.get("/api/banners").json()
     assert any(banner["link"] == "/refer-and-earn" for banner in public)
 
@@ -3075,5 +3134,38 @@ def test_admin_can_link_a_banner_to_the_in_app_referral_page(client, app_module)
     )
     assert external.json()["link"] == "https://example.com/offer"  # existing behaviour for outside links is unchanged
 
-    for banner in (created.json(), external.json()):  # remove the files this test uploaded
-        (app_module.UPLOAD_DIR / Path(banner["image_url"]).name).unlink(missing_ok=True)
+
+
+def test_admin_can_report_and_migrate_legacy_local_images_without_deleting_source(client, app_module, monkeypatch):
+    headers = admin_headers(client, app_module)
+    legacy_filename = "legacy-banner.png"
+    legacy_path = app_module.UPLOAD_DIR / legacy_filename
+    legacy_path.write_bytes(b"legacy-image")
+    db = app_module.SessionLocal()
+    try:
+        db.add(app_module.models.Banner(id="legacy-banner", image_url=f"/uploads/{legacy_filename}", active=True))
+        db.commit()
+    finally:
+        db.close()
+
+    monkeypatch.setattr(
+        app_module,
+        "upload_image_to_cloudinary",
+        lambda _content, filename, folder: f"https://res.cloudinary.com/test/{folder}/{filename}",
+    )
+    report = client.get("/admin/assets/local-image-report", headers=headers)
+    assert report.status_code == 200
+    assert report.json()["legacy_banner_count"] == 1
+
+    migrated = client.post("/admin/assets/migrate-local-images", headers=headers)
+    assert migrated.status_code == 200
+    assert migrated.json()["migrated"]["banners"] == 1
+    assert migrated.json()["source_files_retained"] is True
+    assert legacy_path.exists()
+
+    db = app_module.SessionLocal()
+    try:
+        assert db.query(app_module.models.Banner).filter_by(id="legacy-banner").one().image_url.startswith("https://res.cloudinary.com/")
+    finally:
+        db.close()
+        legacy_path.unlink(missing_ok=True)

@@ -1,5 +1,5 @@
 import { useNavigate } from "react-router-dom"
-import notFoundImage from "../assets/empty-states/not-found.png"
+const notFoundImage = "/empty-states/not-found.png"
 
 function ImageLink({ label, onClick, className }) {
   return (
@@ -28,6 +28,7 @@ function NotFound() {
           height={1287}
           className="h-auto w-full select-none"
           draggable="false"
+          onError={(event) => { event.currentTarget.style.display = "none" }}
         />
         <ImageLink label="Go to home" onClick={goTo("/")} className="left-[37%] top-[86.5%] h-[7.5%] w-[27%]" />
         <ImageLink label="Browse books" onClick={goTo("/")} className="left-[3%] top-[26%] h-[15%] w-[23%]" />

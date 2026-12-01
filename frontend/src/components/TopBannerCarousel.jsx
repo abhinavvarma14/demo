@@ -174,6 +174,10 @@ function TopBannerCarousel() {
           animate={{ opacity: 1, x: 0, scale: 1 }}
           exit={{ opacity: 0, x: direction * -18, scale: 0.997 }}
           transition={{ duration: 0.52, ease: [0.22, 1, 0.36, 1] }}
+          onError={(event) => {
+            event.currentTarget.onerror = null
+            event.currentTarget.src = "/empty-states/no-books.png"
+          }}
         />
       </AnimatePresence>
       <div className="absolute inset-0 bg-gradient-to-r from-black/58 via-black/12 to-transparent" />

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import networkBrokenImage from "../assets/empty-states/network-broken.png"
+const networkBrokenImage = "/empty-states/network-broken.png"
 
 function OfflineScreen() {
   const [offline, setOffline] = useState(() => !navigator.onLine)
@@ -32,6 +32,7 @@ function OfflineScreen() {
           height={1145}
           className="h-auto w-full select-none"
           draggable="false"
+          onError={(event) => { event.currentTarget.style.display = "none" }}
         />
         <p className="sr-only">You are offline. This page will continue automatically when your connection returns.</p>
       </div>

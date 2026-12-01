@@ -183,7 +183,7 @@ function StartupLoader() {
               animate={{ opacity: 1, scale: 1 }}
               transition={{ duration: 1.2, ease: [0.22, 1, 0.36, 1] }}
             >
-              <img src="/bat-logo.png" alt="BatPrint" className="bat-logo" />
+              <img src="/bat-logo.png" alt="BatPrint" className="bat-logo" onError={(event) => { event.currentTarget.style.display = "none" }} />
             </motion.div>
             <motion.div
               className="brandWrapper"

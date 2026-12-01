@@ -10,6 +10,7 @@ function EmptyState({ image, imageWidth, imageHeight, imageAlt = "", title, chil
         className="h-auto w-full max-w-[340px] select-none"
         decoding="async"
         draggable="false"
+        onError={(event) => { event.currentTarget.style.display = "none" }}
       />
 
       <h2 className="mt-2 text-[28px] font-bold leading-tight text-white">{title}</h2>

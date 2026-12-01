@@ -1,123 +1,36 @@
 import { useCallback, useEffect, useState } from "react"
-import { ClipboardList, Search, Truck } from "lucide-react"
+import { ClipboardList, Download, Package, Play, Search, Truck } from "lucide-react"
 import API from "../api/api"
 import toast from "react-hot-toast"
 import { getApiErrorMessage } from "../utils/apiError"
 
-const STATUS_OPTIONS = [
-  { value: "", label: "All active orders" },
-  { value: "approved", label: "Order confirmed" },
-  { value: "printing", label: "Printing started" },
+const statuses = ["", "approved", "batched", "printing", "printing_completed", "binding_packaging", "ready_for_delivery", "out_for_delivery"]
+const statusActions = [
+  { value: "printing_started", label: "Start printing" },
   { value: "printing_completed", label: "Printing completed" },
   { value: "binding_packaging", label: "Binding & packaging" },
   { value: "ready_for_delivery", label: "Ready for delivery" },
   { value: "out_for_delivery", label: "Out for delivery" },
-  { value: "delivered", label: "Delivered" },
+  { value: "delivered", label: "Mark delivered" },
 ]
-
-const NEXT_STATUS_OPTIONS = STATUS_OPTIONS.slice(1)
-
-function displayStatus(status) {
-  return STATUS_OPTIONS.find((option) => option.value === status)?.label || status?.replaceAll("_", " ") || "Order confirmed"
-}
+const label = (value) => value ? value.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase()) : "All active orders"
 
 function OperationsWorkspace() {
-  const [orders, setOrders] = useState([])
-  const [loading, setLoading] = useState(true)
-  const [actionLoading, setActionLoading] = useState("")
-  const [statusFilter, setStatusFilter] = useState("")
-  const [search, setSearch] = useState("")
-
-  const refreshOrders = useCallback(async () => {
-    try {
-      setLoading(true)
-      const params = {}
-      if (statusFilter) params.status = statusFilter
-      if (search.trim()) params.query = search.trim()
-      const response = await API.get("/manager/orders", { params, cache: false })
-      setOrders(Array.isArray(response.data) ? response.data : [])
-    } catch (error) {
-      toast.error(getApiErrorMessage(error, "Unable to load orders"))
-    } finally {
-      setLoading(false)
-    }
-  }, [search, statusFilter])
-
-  useEffect(() => {
-    const timer = window.setTimeout(refreshOrders, search ? 250 : 0)
-    return () => window.clearTimeout(timer)
-  }, [refreshOrders, search])
-
-  const updateStatus = async (order, status) => {
-    if (status === order.status) return
-    setActionLoading(`${order.id}:${status}`)
-    try {
-      const response = await API.put(`/manager/orders/${order.id}/status`, { status })
-      setOrders((current) => current.map((item) => item.id === order.id ? { ...item, status: response.data.status } : item))
-      toast.success("Order status updated")
-    } catch (error) {
-      toast.error(getApiErrorMessage(error, "Unable to update order status"))
-    } finally {
-      setActionLoading("")
-    }
-  }
-
-  return (
-    <div className="min-h-screen bg-[#050505] px-4 pb-28 pt-24">
-      <div className="mx-auto max-w-7xl space-y-6">
-        <header>
-          <div className="flex items-center gap-2 text-yellow-400"><ClipboardList className="h-5 w-5" /><span className="text-sm font-black uppercase tracking-[0.24em]">BatPrint</span></div>
-          <h1 className="mt-2 text-3xl font-black text-white md:text-5xl">Order workflow</h1>
-          <p className="mt-2 text-sm text-white/50">Track paid orders from confirmation through delivery.</p>
-        </header>
-
-        <section className="premium-card rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-          <div className="grid gap-3 md:grid-cols-[1fr_240px]">
-            <label className="flex items-center gap-3 rounded-xl border border-white/10 bg-black/20 px-3 text-white/50">
-              <Search className="h-4 w-4" />
-              <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search order, customer, or phone" className="w-full bg-transparent py-3 text-sm text-white outline-none placeholder:text-white/30" />
-            </label>
-            <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} className="rounded-xl border border-white/10 bg-black/20 px-3 py-3 text-sm text-white outline-none">
-              {STATUS_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-            </select>
-          </div>
-        </section>
-
-        {loading ? <div className="h-56 animate-pulse rounded-2xl border border-white/10 bg-white/5" /> : orders.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-white/10 p-14 text-center text-sm text-white/40">No paid orders match these filters.</div>
-        ) : (
-          <div className="grid gap-4">
-            {orders.map((order) => (
-              <article key={order.id} className="premium-card rounded-2xl border border-white/10 bg-white/[0.04] p-5">
-                <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded bg-yellow-400/10 px-2 py-1 text-xs font-bold text-yellow-300">ORDER BP{order.id}</span>
-                      <span className="rounded bg-white/5 px-2 py-1 text-xs font-semibold capitalize text-white/60">{displayStatus(order.status)}</span>
-                    </div>
-                    <div className="mt-4 grid gap-4 sm:grid-cols-3">
-                      <div><p className="text-[10px] font-bold uppercase tracking-wider text-white/35">Customer</p><p className="mt-1 font-semibold text-white">{order.user_name || "-"}</p></div>
-                      <div><p className="text-[10px] font-bold uppercase tracking-wider text-white/35">Contact</p><p className="mt-1 text-sm text-white/70">{order.contact_number || order.phone_number || "-"}</p></div>
-                      <div><p className="text-[10px] font-bold uppercase tracking-wider text-white/35">Delivery</p><p className="mt-1 text-sm text-white/70">{order.hostel || order.hostel_name || "-"} · {order.block || "-"} · Room {order.room_number || "-"}</p></div>
-                    </div>
-                    <div className="mt-4 space-y-1 border-t border-white/10 pt-4 text-sm text-white/60">
-                      {(order.items || []).map((item) => <p key={item.id}>{item.item_name || "Unnamed item"} ×{item.quantity || 1} · {item.mode || "-"} / {item.print_type || "-"}{item.delivery_speed && item.delivery_speed !== "standard" ? ` · ${item.delivery_speed}` : ""}</p>)}
-                    </div>
-                  </div>
-                  <label className="block w-full lg:w-56">
-                    <span className="mb-2 flex items-center gap-2 text-xs font-semibold text-white/55"><Truck className="h-4 w-4 text-yellow-300" />Update progress</span>
-                    <select value={order.status} disabled={Boolean(actionLoading)} onChange={(event) => updateStatus(order, event.target.value)} className="w-full rounded-xl border border-white/10 bg-black/30 p-3 text-sm text-white outline-none disabled:opacity-60">
-                      {NEXT_STATUS_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-                    </select>
-                  </label>
-                </div>
-              </article>
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
-  )
+  const [orders, setOrders] = useState([]); const [batches, setBatches] = useState([]); const [selected, setSelected] = useState([])
+  const [search, setSearch] = useState(""); const [status, setStatus] = useState(""); const [batchFilter, setBatchFilter] = useState(""); const [loading, setLoading] = useState(true); const [working, setWorking] = useState("")
+  const load = useCallback(async () => { try { setLoading(true); const params = {}; if (search.trim()) params.query = search.trim(); if (status) params.status = status; if (batchFilter) params.batch_id = batchFilter; const [orderResponse, batchResponse] = await Promise.all([API.get("/manager/orders", { params, cache: false }), API.get("/manager/batches", { cache: false })]); setOrders(orderResponse.data || []); setBatches(batchResponse.data || []); setSelected((current) => current.filter((id) => orderResponse.data?.some((order) => order.id === id && order.status === "approved" && !order.batch_ref_id))) } catch (error) { toast.error(getApiErrorMessage(error, "Unable to load operations")) } finally { setLoading(false) } }, [search, status, batchFilter])
+  useEffect(() => { const timer = setTimeout(load, search ? 250 : 0); return () => clearTimeout(timer) }, [load, search])
+  const awaitingBatch = orders.filter((order) => order.status === "approved" && !order.batch_ref_id)
+  const createBatch = async () => { if (!selected.length) return; setWorking("batch"); try { await API.post("/manager/batches", { order_ids: selected }); toast.success("Batch created"); setSelected([]); load() } catch (error) { toast.error(getApiErrorMessage(error, "Unable to create batch")) } finally { setWorking("") } }
+  const updateStatus = async (id, next) => { setWorking(`${id}:${next}`); try { await API.put(`/manager/orders/${id}/status`, { status: next }); toast.success("Order updated"); load() } catch (error) { toast.error(getApiErrorMessage(error, "Unable to update order")) } finally { setWorking("") } }
+  const batchAction = async (id, action) => { setWorking(`${id}:${action}`); try { await API.post(`/manager/batches/${id}/${action}`); toast.success(action === "start-printing" ? "Printing started" : "Batch ready for delivery"); load() } catch (error) { toast.error(getApiErrorMessage(error, "Unable to update batch")) } finally { setWorking("") } }
+  const download = async (path, filename) => { try { const result = await API.get(path, { responseType: "blob", cache: false }); const url = URL.createObjectURL(result.data); const anchor = document.createElement("a"); anchor.href = url; anchor.download = filename; anchor.click(); URL.revokeObjectURL(url) } catch { toast.error("Unable to download file") } }
+  return <div className="min-h-screen bg-[#050505] px-4 pb-28 pt-24"><div className="mx-auto max-w-7xl space-y-6"><header><div className="flex items-center gap-2 text-yellow-400"><ClipboardList className="h-5 w-5" /><span className="text-sm font-black uppercase tracking-[.24em]">BatPrint</span></div><h1 className="mt-2 text-3xl font-black text-white md:text-5xl">Order operations</h1><p className="mt-2 text-sm text-white/50">Paid orders and active print batches.</p></header>
+    <div className="grid gap-3 sm:grid-cols-3"><Stat label="Paid awaiting batch" value={awaitingBatch.length} /><Stat label="Active batches" value={batches.filter((batch) => batch.status !== "ready_for_delivery").length} /><Stat label="Ready for delivery" value={orders.filter((order) => order.status === "ready_for_delivery").length} /></div>
+    <section className="premium-card rounded-2xl border border-white/10 bg-white/[.03] p-4"><div className="grid gap-3 lg:grid-cols-[1fr_190px_190px_auto]"><label className="flex items-center gap-3 rounded-xl border border-white/10 bg-black/20 px-3 text-white/50"><Search className="h-4 w-4" /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search order, customer, or phone" className="w-full bg-transparent py-3 text-sm text-white outline-none" /></label><select value={status} onChange={(event) => setStatus(event.target.value)} className="rounded-xl border border-white/10 bg-black/20 px-3 py-3 text-sm text-white">{statuses.map((item) => <option key={item} value={item}>{label(item)}</option>)}</select><select value={batchFilter} onChange={(event) => setBatchFilter(event.target.value)} className="rounded-xl border border-white/10 bg-black/20 px-3 py-3 text-sm text-white"><option value="">All batches</option><option value="unbatched">Unbatched orders</option>{batches.map((batch) => <option key={batch.id} value={batch.id}>{batch.batch_id}</option>)}</select><button onClick={createBatch} disabled={!selected.length || working === "batch"} className="rounded-xl bg-yellow-400 px-5 py-3 font-bold text-black disabled:opacity-40"><Package className="mr-2 inline h-4 w-4" />Create Batch ({selected.length})</button></div></section>
+    <section><h2 className="mb-3 text-xl font-black text-white">Active paid orders</h2>{loading ? <div className="h-40 animate-pulse rounded-2xl bg-white/5" /> : <div className="grid gap-3">{orders.map((order) => <article key={order.id} className="rounded-2xl border border-white/10 bg-white/[.04] p-4"><div className="flex flex-col gap-4 lg:flex-row lg:items-start"><input type="checkbox" aria-label={`Select BP${order.id}`} disabled={order.status !== "approved" || order.batch_ref_id} checked={selected.includes(order.id)} onChange={() => setSelected((current) => current.includes(order.id) ? current.filter((id) => id !== order.id) : [...current, order.id])} className="mt-1 h-5 w-5 accent-yellow-400" /><div className="min-w-0 flex-1"><div className="flex flex-wrap gap-2"><b className="text-white">BP{order.id} · {order.user_name}</b><span className="rounded bg-green-400/10 px-2 py-0.5 text-xs font-bold text-green-300">PAID</span><span className="rounded bg-white/5 px-2 py-0.5 text-xs text-white/60">{label(order.status)}</span>{order.batch_id && <span className="rounded bg-yellow-400/10 px-2 py-0.5 text-xs text-yellow-200">{order.batch_id}</span>}</div><p className="mt-2 text-sm text-white/60">{order.contact_number} · {order.hostel || order.hostel_name || order.delivery_type}</p><p className="mt-2 text-sm text-white/50">{(order.items || []).map((item) => `${item.item_name} ×${item.quantity} · ${item.mode}/${item.print_type} · ${item.delivery_speed || "standard"}`).join(" | ")}</p></div><select defaultValue="" disabled={Boolean(working)} onChange={(event) => { if (event.target.value) { updateStatus(order.id, event.target.value); event.target.value = "" } }} className="rounded-xl border border-white/10 bg-black/30 p-3 text-sm text-white"><option value="">Update status</option>{statusActions.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></div></article>)}{!orders.length && <p className="rounded-2xl border border-dashed border-white/10 p-12 text-center text-white/40">No active paid orders.</p>}</div>}</section>
+    <section><h2 className="mb-3 text-xl font-black text-white">Batches</h2><div className="grid gap-3 md:grid-cols-2">{batches.map((batch) => <article key={batch.id} className="rounded-2xl border border-white/10 bg-white/[.04] p-4"><div className="flex items-center justify-between gap-3"><div><b className="text-white">{batch.batch_id}</b><p className="mt-1 text-sm text-white/55">{batch.total_orders} orders · {label(batch.status)}</p></div><span className="text-xs text-white/40">{batch.created_at ? new Date(batch.created_at).toLocaleDateString() : ""}</span></div><div className="mt-4 grid grid-cols-2 gap-2"><button disabled={batch.status !== "created" || Boolean(working)} onClick={() => batchAction(batch.id, "start-printing")} className="rounded-lg border border-white/10 p-2 text-sm text-white disabled:opacity-40"><Play className="mr-1 inline h-3.5 w-3.5" />Print</button><button disabled={batch.status !== "printing" || Boolean(working)} onClick={() => batchAction(batch.id, "ready-for-delivery")} className="rounded-lg border border-white/10 p-2 text-sm text-white disabled:opacity-40"><Truck className="mr-1 inline h-3.5 w-3.5" />Ready</button><button onClick={() => download(`/manager/batches/${batch.id}/printing-excel`, `${batch.batch_id}-printing.xlsx`)} className="rounded-lg border border-white/10 p-2 text-sm text-white"><Download className="mr-1 inline h-3.5 w-3.5" />Print Excel</button><button onClick={() => download(`/manager/batches/${batch.id}/delivery-excel`, `${batch.batch_id}-delivery.xlsx`)} className="rounded-lg border border-white/10 p-2 text-sm text-white"><Download className="mr-1 inline h-3.5 w-3.5" />Delivery Excel</button></div></article>)}{!batches.length && <p className="rounded-2xl border border-dashed border-white/10 p-10 text-center text-white/40">No batches yet.</p>}</div></section>
+  </div></div>
 }
-
+function Stat({ label, value }) { return <div className="rounded-2xl border border-white/10 bg-white/[.04] p-4"><p className="text-xs uppercase tracking-wider text-white/40">{label}</p><p className="mt-2 text-2xl font-black text-yellow-300">{value}</p></div> }
 export default OperationsWorkspace
