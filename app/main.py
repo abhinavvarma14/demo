@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import uuid
 import logging
 import base64
@@ -50,7 +51,10 @@ load_dotenv(".env.local", override=True)
 from . import models, schemas
 from .database import SessionLocal, get_engine, init_engine
 
-logging.basicConfig(level=logging.INFO)
+# Railway and most hosted log dashboards classify stderr as an error stream.
+# Keep normal operational INFO records on stdout; exceptions continue to use
+# logger.exception/logger.error and retain their error level and tracebacks.
+logging.basicConfig(level=logging.INFO, stream=sys.stdout)
 logger = logging.getLogger("batprint")
 LOGIN_WINDOW_SECONDS = int(os.getenv("LOGIN_WINDOW_SECONDS", "300"))
 LOGIN_MAX_ATTEMPTS = int(os.getenv("LOGIN_MAX_ATTEMPTS", "5"))
