@@ -214,7 +214,7 @@ function Orders() {
                 <StatusStepper status={order.status} message={order.status_message} />
                 {order.payment_status === "paid" && order.status === "approved" && (
                   <p className="mt-3 rounded-lg border border-yellow-400/25 bg-yellow-400/10 px-3 py-2 text-center text-xs font-semibold text-yellow-200">
-                    PAID – Awaiting Admin Batch
+                    PAID
                   </p>
                 )}
 

@@ -347,10 +347,12 @@ export default function PaymentReceipt({ order, onContinue, onShop }) {
         <div className="mx-auto grid h-16 w-16 place-items-center rounded-full border border-emerald-400/30 bg-emerald-400/10"><CheckCircle2 className="h-8 w-8 text-emerald-400" /></div>
         <h1 className="mt-5 text-2xl font-black text-white">Receipt Saved</h1>
         <p className="mx-auto mt-2 max-w-sm text-sm leading-6 text-white/55">Your receipt has been saved successfully. You can also find this order in My Orders.</p>
-        <div className="mt-7 grid gap-3 sm:grid-cols-2">
+        <div className="mt-7 grid gap-3 sm:grid-cols-3">
           <button type="button" onClick={onContinue} className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-yellow-400 px-5 font-bold text-black transition hover:bg-yellow-300"><Home className="h-4 w-4" /> View My Orders</button>
+          <button type="button" onClick={() => setFeedbackRequest((value) => value + 1)} className="flex min-h-12 items-center justify-center gap-2 rounded-xl border border-yellow-400/35 bg-yellow-400/10 px-5 font-semibold text-yellow-200 transition hover:bg-yellow-400/20"><MessageSquare className="h-4 w-4" /> Give Feedback</button>
           <button type="button" onClick={onShop} className="min-h-12 rounded-xl border border-white/10 bg-white/5 px-5 font-semibold text-white transition hover:bg-white/10">Continue Shopping</button>
         </div>
+        <OrderFeedback orderId={order.id} openRequest={feedbackRequest} hideTrigger />
       </motion.section>
     )
   }
@@ -366,14 +368,14 @@ export default function PaymentReceipt({ order, onContinue, onShop }) {
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="grid h-10 w-10 place-items-center rounded-xl bg-yellow-400 text-black"><Printer className="h-5 w-5" /></div>
-            <div><div className="flex items-center gap-1.5"><img src="/bat-logo.png" alt="BatPrint" className="h-4 w-4 object-contain" /><p className="text-sm font-black tracking-[0.16em] text-white">BATPRINT</p></div><p className="mt-0.5 text-xs text-white/45">Order BP{order.id}</p></div>
+            <div><div className="flex items-center gap-2"><span className="grid h-9 w-9 shrink-0 place-items-center overflow-hidden rounded-lg bg-black/20"><img src="/bat-logo.png" alt="BatPrint" className="h-16 w-16 max-w-none scale-[2.2] object-contain" /></span><p className="text-sm font-black tracking-[0.16em] text-white">BATPRINT</p></div><p className="mt-0.5 text-xs text-white/45">Order BP{order.id}</p></div>
           </div>
           <div className="text-right"><p className="text-xs text-white/45">Amount</p><p className="text-lg font-black text-white">{money(order.total_amount || order.amount)}</p></div>
         </div>
         <div className="mt-5 rounded-2xl bg-[#141414] px-4 py-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
           <div className="flex items-center gap-3">
             {printing ? <LoaderCircle className="h-5 w-5 animate-spin text-yellow-300" /> : <CheckCircle2 className="h-5 w-5 text-emerald-400" />}
-            <div><p className="font-semibold text-white">{printing ? "Printing your receipt" : "Order placed successfully"}</p><p className="mt-0.5 text-sm text-white/45">{printing ? "Please wait while your receipt is prepared" : "Your order is paid and awaiting Admin batch"}</p></div>
+            <div><p className="font-semibold text-white">{printing ? "Printing your receipt" : "Order placed successfully"}</p><p className="mt-0.5 text-sm text-white/45">{printing ? "Please wait while your receipt is prepared" : "Paid"}</p></div>
             {printing && !reduceMotion && (
               <button type="button" onClick={() => setMuted((value) => !value)} aria-label={muted ? "Unmute printer sound" : "Mute printer sound"} aria-pressed={muted} className="ml-auto grid h-9 w-9 shrink-0 place-items-center rounded-lg text-white/60 transition hover:bg-white/10 hover:text-white">
                 {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
@@ -412,7 +414,7 @@ export default function PaymentReceipt({ order, onContinue, onShop }) {
         className="relative z-10 overflow-hidden border border-black/15 bg-[#f8f6ef] text-zinc-900 shadow-[0_24px_80px_rgba(0,0,0,0.42)] [will-change:transform]"
       >
         <div className="border-b border-black/10 bg-[#202020] px-5 py-4 text-[#f8f6ef] sm:px-7">
-          <p className="text-xs font-black uppercase tracking-[0.28em]">BatPrint</p>
+          <div className="flex items-center gap-2"><span className="grid h-9 w-9 shrink-0 place-items-center overflow-hidden rounded-lg bg-black/20"><img src="/bat-logo.png" alt="BatPrint logo" className="h-16 w-16 max-w-none scale-[2.2] object-contain" /></span><p className="text-xs font-black uppercase tracking-[0.28em]">BatPrint</p></div>
           <div className="mt-2 flex items-end justify-between gap-3">
             <h1 className="text-2xl font-black">Payment Receipt</h1>
             <span className="text-sm font-bold">#BP{order.id}</span>
@@ -424,7 +426,7 @@ export default function PaymentReceipt({ order, onContinue, onShop }) {
             <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" aria-hidden="true" />
             <div>
               <p className="font-bold">Payment confirmed</p>
-              <p className="mt-1 text-sm leading-5 text-zinc-600">Your online payment was confirmed. Your order is now awaiting Admin batch processing.</p>
+              <p className="mt-1 text-sm leading-5 text-zinc-600">Your online payment was confirmed and your order was placed successfully.</p>
             </div>
           </div>
 
