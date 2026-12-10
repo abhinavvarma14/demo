@@ -373,7 +373,7 @@ export default function PaymentReceipt({ order, onContinue, onShop }) {
         <div className="mt-5 rounded-2xl bg-[#141414] px-4 py-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
           <div className="flex items-center gap-3">
             {printing ? <LoaderCircle className="h-5 w-5 animate-spin text-yellow-300" /> : <CheckCircle2 className="h-5 w-5 text-emerald-400" />}
-            <div><p className="font-semibold text-white">{printing ? "Printing your receipt" : "Payment successful"}</p><p className="mt-0.5 text-sm text-white/45">{printing ? "Please wait while your receipt is prepared" : "Your order is paid and awaiting Admin batch"}</p></div>
+            <div><p className="font-semibold text-white">{printing ? "Printing your receipt" : "Order placed successfully"}</p><p className="mt-0.5 text-sm text-white/45">{printing ? "Please wait while your receipt is prepared" : "Your order is paid and awaiting Admin batch"}</p></div>
             {printing && !reduceMotion && (
               <button type="button" onClick={() => setMuted((value) => !value)} aria-label={muted ? "Unmute printer sound" : "Mute printer sound"} aria-pressed={muted} className="ml-auto grid h-9 w-9 shrink-0 place-items-center rounded-lg text-white/60 transition hover:bg-white/10 hover:text-white">
                 {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
@@ -466,7 +466,7 @@ export default function PaymentReceipt({ order, onContinue, onShop }) {
       </motion.article>
       </div>
 
-      <OrderFeedback orderId={order.id} openRequest={feedbackRequest} />
+      <OrderFeedback orderId={order.id} openRequest={feedbackRequest} hideTrigger />
 
       <div className="mt-5 grid gap-3 sm:grid-cols-3">
         <button type="button" onClick={saveReceipt} disabled={saving || printing} className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-yellow-400 px-5 font-bold text-black transition hover:bg-yellow-300 disabled:opacity-70">

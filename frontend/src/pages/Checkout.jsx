@@ -46,15 +46,25 @@ function Checkout() {
   const paymentIdempotencyKey = useRef(null)
   const returnHandled = useRef(false)
   const [form, setForm] = useState({ user_name: "", college_id: "", contact_number: "", alternate_contact_number: "", delivery_type: "hostel", hostel_name: "" })
+  const returnedGatewayOrderId = params.get("cashfree_order_id")
 
   useEffect(() => {
     Promise.all([API.get("/cart", { cache: false }), API.get("/contact-settings", { cache: false })])
       .then(([cartResponse, contactResponse]) => {
-        if (!cartResponse.data?.items?.length) { toast.error("Your cart is empty"); navigate("/cart", { replace: true }); return }
-        setCart(cartResponse.data); setContactNumber(String(contactResponse.data?.phone_number || "").replace(/\D/g, ""))
+        setContactNumber(String(contactResponse.data?.phone_number || "").replace(/\D/g, ""))
+        // Cashfree confirms an order by clearing its cart. Do not let the normal
+        // empty-cart guard unmount the payment-return receipt while it verifies.
+        if (!cartResponse.data?.items?.length) {
+          if (!returnedGatewayOrderId) {
+            toast.error("Your cart is empty")
+            navigate("/cart", { replace: true })
+          }
+          return
+        }
+        setCart(cartResponse.data)
       })
       .catch((error) => toast.error(getApiErrorMessage(error, "Unable to load checkout")))
-  }, [navigate])
+  }, [navigate, returnedGatewayOrderId])
 
   const update = (key, value) => setForm((current) => ({ ...current, [key]: key.includes("number") ? value.replace(/\D/g, "").slice(0, 10) : value }))
   const valid = form.user_name.trim() && form.college_id.trim() && /^\d{10}$/.test(form.contact_number) && (form.delivery_type !== "hostel" || form.hostel_name)
@@ -67,7 +77,6 @@ function Checkout() {
     return `Hello BatPrint Team!\n\nI would like to request a Cash on Delivery order.\n\nName: ${form.user_name}\nStudent ID: ${form.college_id}\nMobile: ${form.contact_number}\nAlternate Mobile: ${form.alternate_contact_number || "Not provided"}\n${form.delivery_type === "hostel" ? `Hostel: ${form.hostel_name}\n` : "Day Scholar\n"}\nBOOK DETAILS\n${books}\n\nAmount to be paid: ₹${Math.round(total)}\n\nPAYMENT METHOD: CASH ON DELIVERY\n\nI confirm that the details are correct and understand the printing cancellation policy.\n\nPlease confirm my request.`
   }, [cart, coupon, delivery, form, total])
 
-  const returnedGatewayOrderId = params.get("cashfree_order_id")
   useEffect(() => {
     if (!returnedGatewayOrderId || returnHandled.current) return
     returnHandled.current = true
