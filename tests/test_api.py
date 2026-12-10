@@ -153,7 +153,9 @@ def test_health_check_returns_json_ok(client):
     response = client.get("/health")
 
     assert response.status_code == 200
-    assert response.json() == {"status": "ok"}
+    assert response.json()["status"] == "ok"
+    assert response.json()["database_ready"] is True
+    assert isinstance(response.json()["pdf_upload_configured"], bool)
 
 
 def test_signup_rejects_duplicate_username(client):
@@ -1131,6 +1133,27 @@ def test_cashfree_payment_attempt_only_creates_order_after_server_verification(c
     assert len(orders) == 1 and orders[0]["college_id"] == "24CS1001"
 
 
+def test_cashfree_failed_payment_does_not_create_an_order(client, app_module, monkeypatch):
+    signup(client, username="cashfreefailed")
+    token = login(client, username="cashfreefailed").json()["access_token"]
+    first_book = client.get("/books", headers=auth_headers(token)).json()[0]
+    option = first_book["options"][0]
+    assert client.post("/cart/items", json={"item_type": "book", "book_id": first_book["id"], "mode": option["mode"], "print_type": option["print_type"], "quantity": 1}, headers=auth_headers(token)).status_code == 200
+
+    def fake_cashfree(method, _path, **_kwargs):
+        return {"payment_session_id": "session_failed"} if method == "POST" else {"order_status": "TERMINATED", "order_currency": "INR", "order_amount": 0}
+
+    monkeypatch.setattr(app_module, "cashfree_request", fake_cashfree)
+    payload = {"user_name": "Cashfree Failed", "college_id": "24CS1002", "delivery_type": "dayscholar", "hostel_name": "", "contact_number": "9876543210"}
+    created = client.post("/payment/cashfree/session", json=payload, headers={**auth_headers(token), "Idempotency-Key": "cashfree-failed-attempt"})
+    assert created.status_code == 200, created.text
+
+    verified = client.post(f"/payment/cashfree/verify/{created.json()['order_id']}", headers=auth_headers(token))
+    assert verified.status_code == 200
+    assert verified.json()["status"] == "FAILED"
+    assert client.get("/my-orders", headers=auth_headers(token)).json() == []
+
+
 def test_delivered_order_feedback_is_persisted_and_visible_to_admin(client, app_module):
     signup(client, username="feedbackbuyer")
     buyer_token = login(client, username="feedbackbuyer").json()["access_token"]
@@ -1837,6 +1860,26 @@ def test_admin_can_upload_book_pdf_and_public_book_gets_preview_url(client, app_
     assert "pdf_preview_url" not in public_book
     assert "page_count" not in public_book
     assert "pdf_public_id" not in public_book
+
+
+def test_book_pdf_upload_reports_storage_configuration_error(client, app_module, monkeypatch):
+    create_admin(app_module)
+    admin_token = login(client, username="adminuser").json()["access_token"]
+    book_id = client.post(
+        "/admin/books",
+        json={"name": "Storage Configuration Test", "year": "Y29"},
+        headers=auth_headers(admin_token),
+    ).json()["id"]
+    monkeypatch.delenv("CLOUDINARY_URL", raising=False)
+
+    response = client.post(
+        f"/admin/books/{book_id}/pdf",
+        files={"file": ("preview.pdf", build_pdf_bytes(), "application/pdf")},
+        headers=auth_headers(admin_token),
+    )
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "PDF upload service is not configured. Please contact support."
 
 
 def test_book_preview_page_returns_persistent_webp_url_without_source_pdf_download(client, app_module, monkeypatch):

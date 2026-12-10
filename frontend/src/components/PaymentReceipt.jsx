@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { motion, useReducedMotion } from "framer-motion"
-import { CheckCircle2, Clock3, Download, Home, LoaderCircle, Printer, Volume2, VolumeX } from "lucide-react"
+import { CheckCircle2, Download, Home, LoaderCircle, MessageSquare, Printer, Volume2, VolumeX } from "lucide-react"
 import toast from "react-hot-toast"
 import OrderFeedback from "./OrderFeedback"
 
@@ -235,8 +235,8 @@ function receiptPdf(order) {
     "BATPRINT - PAYMENT RECEIPT",
     `Order #BP${order.id}`,
     "",
-    "WAITING FOR VERIFICATION",
-    "Payment details submitted for manual verification.",
+    "PAYMENT CONFIRMED",
+    "Your online payment was confirmed by Cashfree.",
     "",
     "CUSTOMER",
     `Name: ${order.user_name || "Not provided"}`,
@@ -258,6 +258,9 @@ function receiptPdf(order) {
     "Payment method: Online",
     `Payment reference: ${order.transaction_id || "Cashfree confirmed"}`,
     `Order date: ${new Date(order.created_at || Date.now()).toLocaleString()}`,
+    "",
+    "CANCELLATION POLICY",
+    "Books are printed to your requirements. Once printing starts, cancellation or changes are not possible.",
     "",
     "Thank you for your order.",
   ].map(pdfEscape)
@@ -295,6 +298,7 @@ export default function PaymentReceipt({ order, onContinue, onShop }) {
   const [saved, setSaved] = useState(false)
   const [printing, setPrinting] = useState(!reduceMotion)
   const [muted, setMuted] = useState(false)
+  const [feedbackRequest, setFeedbackRequest] = useState(0)
   const [openedAt] = useState(() => Date.now())
   const soundRef = useRef(null)
 
@@ -362,7 +366,7 @@ export default function PaymentReceipt({ order, onContinue, onShop }) {
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="grid h-10 w-10 place-items-center rounded-xl bg-yellow-400 text-black"><Printer className="h-5 w-5" /></div>
-            <div><p className="text-sm font-black tracking-[0.16em] text-white">BATPRINT</p><p className="mt-0.5 text-xs text-white/45">Order BP{order.id}</p></div>
+            <div><div className="flex items-center gap-1.5"><img src="/bat-logo.png" alt="BatPrint" className="h-4 w-4 object-contain" /><p className="text-sm font-black tracking-[0.16em] text-white">BATPRINT</p></div><p className="mt-0.5 text-xs text-white/45">Order BP{order.id}</p></div>
           </div>
           <div className="text-right"><p className="text-xs text-white/45">Amount</p><p className="text-lg font-black text-white">{money(order.total_amount || order.amount)}</p></div>
         </div>
@@ -417,10 +421,10 @@ export default function PaymentReceipt({ order, onContinue, onShop }) {
 
         <div className="space-y-6 px-5 py-6 sm:px-7">
           <div className="flex gap-3 rounded-xl border border-black/10 bg-black/[0.045] p-4 text-zinc-800">
-            <Clock3 className="mt-0.5 h-5 w-5 shrink-0 text-yellow-700" aria-hidden="true" />
+            <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" aria-hidden="true" />
             <div>
-              <p className="font-bold">Waiting for Verification</p>
-              <p className="mt-1 text-sm leading-5 text-zinc-600">Your payment details have been submitted and are waiting for verification. We&apos;ll update your order shortly.</p>
+              <p className="font-bold">Payment confirmed</p>
+              <p className="mt-1 text-sm leading-5 text-zinc-600">Your online payment was confirmed. Your order is now awaiting Admin batch processing.</p>
             </div>
           </div>
 
@@ -453,17 +457,22 @@ export default function PaymentReceipt({ order, onContinue, onShop }) {
             <ReceiptRow label="Order Date" value={new Date(order.created_at || openedAt).toLocaleString()} />
           </ReceiptSection>
 
+          <ReceiptSection title="Cancellation policy">
+            <p className="text-sm leading-6 text-zinc-600">Books are printed specifically to your requirements. Once printing starts, cancellation or changes are not possible.</p>
+          </ReceiptSection>
+
           <p className="border-t border-dashed border-black/15 pt-5 text-center text-sm text-zinc-500">Thank you for your order.</p>
         </div>
       </motion.article>
       </div>
 
-      <OrderFeedback orderId={order.id} />
+      <OrderFeedback orderId={order.id} openRequest={feedbackRequest} />
 
-      <div className="mt-5 grid gap-3 sm:grid-cols-2">
+      <div className="mt-5 grid gap-3 sm:grid-cols-3">
         <button type="button" onClick={saveReceipt} disabled={saving || printing} className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-yellow-400 px-5 font-bold text-black transition hover:bg-yellow-300 disabled:opacity-70">
           {printing ? <LoaderCircle className="h-5 w-5 animate-spin" /> : saved ? <CheckCircle2 className="h-5 w-5" /> : <Download className="h-5 w-5" />} {printing ? "Printing receipt..." : saving ? "Tearing and saving..." : saved ? "Receipt saved" : "Save Receipt"}
         </button>
+        <button type="button" onClick={() => setFeedbackRequest((value) => value + 1)} className="flex min-h-12 items-center justify-center gap-2 rounded-xl border border-yellow-400/35 bg-yellow-400/10 px-5 font-semibold text-yellow-200 transition hover:bg-yellow-400/20"><MessageSquare className="h-4 w-4" /> Give Feedback</button>
         <button type="button" onClick={onContinue} className="flex min-h-12 items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/5 px-5 font-semibold text-white transition hover:bg-white/10"><Home className="h-4 w-4" /> View My Orders</button>
       </div>
     </section>

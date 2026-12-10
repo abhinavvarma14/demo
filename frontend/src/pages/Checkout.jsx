@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { ArrowLeft, CreditCard, MessageCircle, ShieldCheck } from "lucide-react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import toast from "react-hot-toast"
@@ -10,12 +10,28 @@ import { getApiErrorMessage } from "../utils/apiError"
 const hostels = ["Himalaya", "Lotus", "Tulip", "Aravali", "Vindhya", "Kailash", "Outside Hostel"]
 const scriptUrl = "https://sdk.cashfree.com/js/v3/cashfree.js"
 
-const loadCashfree = () => new Promise((resolve, reject) => {
-  if (window.Cashfree) return resolve(window.Cashfree)
-  const script = document.createElement("script")
-  script.src = scriptUrl; script.async = true; script.onload = () => resolve(window.Cashfree); script.onerror = reject
-  document.head.appendChild(script)
-})
+let cashfreeLoader
+
+const loadCashfree = () => {
+  if (window.Cashfree) return Promise.resolve(window.Cashfree)
+  if (cashfreeLoader) return cashfreeLoader
+  cashfreeLoader = new Promise((resolve, reject) => {
+    const existing = document.querySelector(`script[src="${scriptUrl}"]`)
+    const script = existing || document.createElement("script")
+    const ready = () => window.Cashfree ? resolve(window.Cashfree) : reject(new Error("Cashfree did not load"))
+    script.addEventListener("load", ready, { once: true })
+    script.addEventListener("error", () => reject(new Error("Cashfree could not load")), { once: true })
+    if (!existing) {
+      script.src = scriptUrl
+      script.async = true
+      document.head.appendChild(script)
+    }
+  }).catch((error) => {
+    cashfreeLoader = undefined
+    throw error
+  })
+  return cashfreeLoader
+}
 
 function Checkout() {
   const navigate = useNavigate()
@@ -27,6 +43,8 @@ function Checkout() {
   const [loading, setLoading] = useState(false)
   const [receipt, setReceipt] = useState(null)
   const [codReady, setCodReady] = useState(false)
+  const paymentIdempotencyKey = useRef(null)
+  const returnHandled = useRef(false)
   const [form, setForm] = useState({ user_name: "", college_id: "", contact_number: "", alternate_contact_number: "", delivery_type: "hostel", hostel_name: "" })
 
   useEffect(() => {
@@ -49,31 +67,51 @@ function Checkout() {
     return `Hello BatPrint Team!\n\nI would like to request a Cash on Delivery order.\n\nName: ${form.user_name}\nStudent ID: ${form.college_id}\nMobile: ${form.contact_number}\nAlternate Mobile: ${form.alternate_contact_number || "Not provided"}\n${form.delivery_type === "hostel" ? `Hostel: ${form.hostel_name}\n` : "Day Scholar\n"}\nBOOK DETAILS\n${books}\n\nAmount to be paid: ₹${Math.round(total)}\n\nPAYMENT METHOD: CASH ON DELIVERY\n\nI confirm that the details are correct and understand the printing cancellation policy.\n\nPlease confirm my request.`
   }, [cart, coupon, delivery, form, total])
 
-  const verifyReturnedPayment = async () => {
-    const gatewayOrderId = params.get("cashfree_order_id")
-    if (!gatewayOrderId) return
+  const returnedGatewayOrderId = params.get("cashfree_order_id")
+  useEffect(() => {
+    if (!returnedGatewayOrderId || returnHandled.current) return
+    returnHandled.current = true
+    let active = true
     setLoading(true)
-    try {
-      const response = await API.post(`/payment/cashfree/verify/${encodeURIComponent(gatewayOrderId)}`)
-      if (response.data.status === "PAID") {
-        toast.success("Payment successful")
-        window.setTimeout(() => navigate("/orders", { replace: true }), 900)
-      }
-      else toast("Payment is still being confirmed. You can safely check again shortly.")
-    } catch (error) { toast.error(getApiErrorMessage(error, "Unable to confirm payment")) } finally { setLoading(false) }
-  }
-  useEffect(() => { verifyReturnedPayment() }, []) // Cashfree return is never treated as proof without this server check.
+    API.post(`/payment/cashfree/verify/${encodeURIComponent(returnedGatewayOrderId)}`)
+      .then((response) => {
+        if (!active) return
+        if (response.data.status === "PAID" && response.data.order) {
+          window.history.replaceState({}, "", window.location.pathname)
+          toast.success("Payment successful")
+          setReceipt(response.data.order)
+          return
+        }
+        toast.error(response.data.message || "Payment was not completed.")
+        navigate("/orders", { replace: true })
+      })
+      .catch((error) => {
+        if (!active) return
+        toast.error(getApiErrorMessage(error, "Unable to confirm payment"))
+        navigate("/orders", { replace: true })
+      })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [navigate, returnedGatewayOrderId]) // Cashfree return is never treated as proof without this server check.
+
+  useEffect(() => {
+    if (step === "payment") loadCashfree().catch(() => {})
+  }, [step])
 
   const startOnlinePayment = async () => {
     if (!valid) return toast.error("Please complete all delivery details")
     setLoading(true)
     try {
-      const response = await API.post("/payment/cashfree/session", form, { headers: { "Idempotency-Key": createIdempotencyKey("cashfree") } })
+      paymentIdempotencyKey.current ||= createIdempotencyKey("cashfree")
+      const response = await API.post("/payment/cashfree/session", form, { headers: { "Idempotency-Key": paymentIdempotencyKey.current } })
       if (response.data.status === "PAID") { toast.success("Payment successful"); navigate("/orders", { replace: true }); return }
       const Cashfree = await loadCashfree()
       const cashfree = Cashfree({ mode: response.data.environment === "sandbox" ? "sandbox" : "production" })
-      cashfree.checkout({ paymentSessionId: response.data.payment_session_id, redirectTarget: "_self" })
-    } catch (error) { toast.error(getApiErrorMessage(error, "Unable to start secure payment")) } finally { setLoading(false) }
+      await Promise.resolve(cashfree.checkout({ paymentSessionId: response.data.payment_session_id, redirectTarget: "_self" }))
+      // Keep the button locked while Cashfree opens. The page normally redirects;
+      // this fallback re-enables it only if the provider cannot take over.
+      window.setTimeout(() => setLoading(false), 6000)
+    } catch (error) { toast.error(getApiErrorMessage(error, "Unable to start payment")); setLoading(false) }
   }
 
   const continueCod = async () => {

@@ -43,7 +43,6 @@ try:
 except ImportError:  # Local dev can still run before requirements are installed.
     Workbook = None
 
-import asyncio
 from fastapi.concurrency import run_in_threadpool
 
 load_dotenv()
@@ -94,6 +93,8 @@ PDF_PRICING_DEFAULTS = {
 
 BOOK_PREVIEW_RENDER_SCALE = 1.5
 BOOK_PREVIEW_MAX_PAGES = 5
+SCHEMA_REVISION = "2026-12-01-1"
+SCHEMA_REVISION_SETTING_KEY = "schema_revision"
 PUBLIC_SITE_URL = os.getenv("PUBLIC_SITE_URL", "https://batprint.vercel.app").rstrip("/")
 
 def get_required_env(name: str) -> str:
@@ -192,15 +193,22 @@ pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 
 @asynccontextmanager
-async def lifespan(_: FastAPI):
+async def lifespan(app: FastAPI):
     # Initialize DB engine at startup so Neon/Railway connection issues are logged clearly.
+    app.state.ready = False
     engine = init_engine(logger=logger)
 
     def init_db():
         models.Base.metadata.create_all(bind=engine)
-        sync_schema()
         db = SessionLocal()
         try:
+            # Full schema inspection/index work is expensive on a waking Neon
+            # database. Run it only once per explicit revision instead of at
+            # every Railway restart.
+            if get_setting_value(db, SCHEMA_REVISION_SETTING_KEY) != SCHEMA_REVISION:
+                sync_schema()
+                set_setting_value(db, SCHEMA_REVISION_SETTING_KEY, SCHEMA_REVISION)
+                db.commit()
             migrate_legacy_passwords(db)
             migrate_legacy_delivery_roles(db)
             seed_defaults()
@@ -210,17 +218,23 @@ async def lifespan(_: FastAPI):
 
     try:
         logger.info("Starting synchronous DB initializations...")
-        await asyncio.wait_for(run_in_threadpool(init_db), timeout=15.0)
+        # Do not cancel a synchronous migration thread mid-flight: that left
+        # deployments accepting requests while migrations were still running.
+        await run_in_threadpool(init_db)
+        app.state.ready = True
         logger.info("DB initializations completed successfully.")
-    except asyncio.TimeoutError:
-        logger.error("Startup DB init timed out after 15 seconds. There might be a database lock or connectivity issue.")
-    except Exception as e:
-        logger.error(f"Startup DB init failed: {e}")
-        
-    yield
+    except Exception:
+        logger.exception("Startup DB initialization failed; application will not become ready.")
+        raise
+
+    try:
+        yield
+    finally:
+        app.state.ready = False
 
 
 app = FastAPI(title="Batman Printing Backend", lifespan=lifespan)
+app.state.ready = False
 
 app.add_middleware(
     CORSMiddleware,
@@ -1040,11 +1054,13 @@ def normalize_book_mode(value: str | None):
 def get_cloudinary_config():
     cloudinary_url = os.getenv("CLOUDINARY_URL", "").strip()
     if not cloudinary_url:
-        raise HTTPException(status_code=503, detail="PDF upload failed. Please try again.")
+        logger.error("PDF upload storage is unavailable: CLOUDINARY_URL is not configured")
+        raise HTTPException(status_code=503, detail="PDF upload service is not configured. Please contact support.")
 
     parsed = urlparse(cloudinary_url)
     if parsed.scheme != "cloudinary" or not parsed.username or not parsed.password or not parsed.hostname:
-        raise HTTPException(status_code=503, detail="PDF upload failed. Please try again.")
+        logger.error("PDF upload storage is unavailable: CLOUDINARY_URL is invalid")
+        raise HTTPException(status_code=503, detail="PDF upload service is not configured. Please contact support.")
 
     return {
         "cloud_name": parsed.hostname,
@@ -1992,7 +2008,13 @@ def root():
 @app.get("/health")
 @app.get("/health/", include_in_schema=False)
 def health_check():
-    return {"status": "ok"}
+    if not app.state.ready:
+        return JSONResponse(status_code=503, content={"status": "initializing"})
+    return {
+        "status": "ok",
+        "database_ready": True,
+        "pdf_upload_configured": bool(os.getenv("CLOUDINARY_URL", "").strip()),
+    }
 
 
 @app.get("/payment-settings")
@@ -3608,6 +3630,9 @@ def verify_cashfree_payment(
         raise HTTPException(status_code=404, detail="Payment attempt not found.")
     order = finalize_cashfree_attempt(db, attempt)
     if not order:
+        status = (attempt.status or "pending").upper()
+        if status in {"FAILED", "CANCELLED", "EXPIRED", "TERMINATED"}:
+            return {"status": "FAILED", "message": "Payment was not completed. No order was created."}
         return {"status": "PENDING", "message": "Payment is still being confirmed. Please check again shortly."}
     return {"status": "PAID", "order": serialize_order(order)}
 

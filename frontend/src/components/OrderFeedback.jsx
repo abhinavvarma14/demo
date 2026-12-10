@@ -7,7 +7,7 @@ import { getApiErrorMessage } from "../utils/apiError"
 const CATEGORIES = ["Product Quality", "Pricing", "Payment", "Delivery", "Website Experience", "Customer Support", "Other"]
 const LABELS = ["", "Very Poor", "Poor", "Average", "Good", "Excellent"]
 
-function OrderFeedback({ orderId = null }) {
+function OrderFeedback({ orderId = null, openRequest = 0 }) {
   const isOrderFeedback = Boolean(orderId)
   const [feedback, setFeedback] = useState(null)
   const [checked, setChecked] = useState(false)
@@ -37,6 +37,10 @@ function OrderFeedback({ orderId = null }) {
       .finally(() => { if (active) setChecked(true) })
     return () => { active = false }
   }, [isOrderFeedback, orderId])
+
+  useEffect(() => {
+    if (openRequest) setOpen(true)
+  }, [openRequest])
 
   const submit = async () => {
     if (!rating || saving) return
